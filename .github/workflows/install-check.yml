@@ -1,0 +1,69 @@
+name: Install checks and native builds
+'on':
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test automatic sync
+        run: python -m unittest discover -s tests -p 'test_auto_sync.py' -v
+      - name: Test Windows install and rollback
+        shell: powershell
+        run: .\tests\Test-Installer.ps1
+      - name: Package Windows distribution
+        shell: powershell
+        run: .\scripts\Package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lemonade-Jena-Windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux development dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config curl libssl-dev libcurl4-openssl-dev zlib1g-dev libsystemd-dev libdrm-dev libcap-dev libwebsockets-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+      - name: Install macOS development dependencies
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja pkg-config || brew upgrade cmake ninja pkg-config
+      - name: Prepare Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build native server and modified desktop app
+        run: bash install.sh --build-only
+      - name: Check packaged server
+        run: dist/native/*/bin/lemond --version
+      - name: Archive native installation
+        run: tar -czf dist/Lemonade-Jena-${{ runner.os }}-${{ runner.arch }}.tar.gz -C dist/native .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lemonade-Jena-${{ runner.os }}-${{ runner.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error

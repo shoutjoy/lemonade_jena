@@ -1,0 +1,8 @@
+---
+description: Lemonade Jena 개발 경로와 GitHub 동기화
+alwaysApply: true
+---
+
+이 PC에서는 항상 C:\CusorApps\14_PCapp\Lemonade_Jena에서 개발한다.
+설치 폴더는 실행 대상이며 개발 원본은 위 경로다.
+루트 AGENTS.md의 작업 중 동기화 중지, 빌드, 검증, 커밋·푸시 규칙을 따른다.
