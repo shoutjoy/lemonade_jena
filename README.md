@@ -5,6 +5,8 @@
 
 로컬 생성형 AI를 사용하는 Lemonade의 수정 앱과 서버 배포 소스입니다. [GitHub 저장소](https://github.com/shoutjoy/lemonade_jena)에서 Windows 설치 파일과 Windows·macOS·Linux 빌드 소스를 제공합니다. Windows 설치는 기존 설치를 찾아 업그레이드하고 앱과 서버를 현재 사용자 시작프로그램에 등록합니다. macOS·Linux는 아래 스크립트로 각 플랫폼에서 빌드하여 사용자 폴더에 설치합니다.
 
+데스크톱 앱에서 `Ctrl + =`(또는 `Ctrl + +`)로 UI 글자와 화면 요소를 확대하고, `Ctrl + -`로 축소할 수 있습니다. 입력창에서도 동작하며 숫자 키패드의 `+`·`-`도 지원합니다. 배율은 50~250% 범위에서 한 번에 10%p씩 변경되고 앱을 다시 실행하면 기본 배율로 돌아갑니다. macOS에서는 `⌘` 키도 사용할 수 있습니다.
+
 ## 개발 경로와 자동 커밋·푸시
 
 이 PC의 개발 원본은 **`C:\CusorApps\14_PCapp\Lemonade_Jena`**입니다. `%LOCALAPPDATA%\lemonade_server`는 실행용 설치 폴더입니다. 새 개발과 업데이트는 원본 폴더에서 수행하며, 설치 폴더에서 발견한 변경도 원본에 반영한 뒤 빌드·설치합니다. 루트 `AGENTS.md`와 `.cursor/rules/development-root.mdc`에 이 규칙을 저장했습니다. 다른 프로그램의 임의 저장 경로까지 강제로 변경하는 설정은 아닙니다.

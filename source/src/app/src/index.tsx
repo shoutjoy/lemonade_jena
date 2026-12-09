@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { I18nProvider } from './i18n';
+import { installUiZoomShortcuts } from './uiZoom';
 
 type StartupMetrics = {
   documentStartMs?: number;
@@ -196,6 +197,7 @@ function watchFirstUsableFrame(rootElement: HTMLElement): void {
 }
 
 const rootElement = document.getElementById('root') as HTMLElement;
+installUiZoomShortcuts();
 const root = ReactDOM.createRoot(rootElement);
 watchFirstUsableFrame(rootElement);
 
