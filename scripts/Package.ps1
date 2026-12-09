@@ -7,6 +7,7 @@ New-Item -ItemType Directory -Path (Join-Path $root 'dist') -Force | Out-Null
 $output = Join-Path $root 'dist\Lemonade_Jena-1.0.0.zip'
 $entries = @('Setup.cmd','Install.ps1','Start.ps1','Restore.ps1','install.sh','README.md','AGENTS.md','LICENSE','NOTICE.md','manifest.json','scripts','tests','payload','source','server-source','.gitignore','.gitattributes','.github','.cursor') |
     ForEach-Object { Join-Path $root $_ }
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $files = @($entries | ForEach-Object {
     if (Test-Path -LiteralPath $_ -PathType Container) { Get-ChildItem -LiteralPath $_ -File -Recurse -Force }
