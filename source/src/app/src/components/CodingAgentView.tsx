@@ -90,8 +90,8 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   }, [isVisible, busy, project?.id]);
 
   useEffect(() => {
-    if (!model && currentModel && !busy) setModel(currentModel);
-  }, [currentModel, model, busy]);
+    if (!model && !busy) setModel(currentModel || candidates[0]?.id || '');
+  }, [currentModel, model, busy, candidates]);
 
   useEffect(() => {
     mounted.current = true;
@@ -215,11 +215,6 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <small>{mode !== 'edit' ? '읽기 전용: 파일 수정과 명령 실행 도구를 제공하지 않습니다.' : targetFile || selection ? '지정 범위 밖의 파일 수정과 셸 명령은 허용하지 않습니다.' : '파일을 지정하거나 Ctrl+L로 원문 영역을 가져와 작업 범위를 좁힐 수 있습니다.'}</small>
     </section>
     <div className="coding-agent__model">
-      <label htmlFor="coding-agent-model">작업 모델</label>
-      <select id="coding-agent-model" value={model} disabled={busy} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
-        <option value="">다운로드한 대화 모델 선택</option>
-        {choices.map(name => <option value={name} key={name}>{name}</option>)}
-      </select>
       <button className="btn btn--ghost" type="button" disabled={!native || busy || !model} onClick={() => void start(true)}>모델 도구 호출 검사</button>
       <p role="status">{probe}</p>
       <small>도구 호출 검사는 실행 호환성을 확인합니다. 코드 품질과 복잡한 작업 수행 능력까지 보장하지는 않습니다.</small>
@@ -244,6 +239,13 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </details>
     </div>
     <div className="coding-agent__composer">
+      <div className="coding-agent__model coding-agent__model--composer">      <label htmlFor="coding-agent-model">작업 모델</label>
+      <select id="coding-agent-model" value={model} disabled={busy} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
+        <option value="">다운로드한 대화 모델 선택</option>
+        {choices.map(name => <option value={name} key={name}>{name}</option>)}
+      </select>
+      </div>
+      <p className={`coding-agent__readiness ${canRun ? "coding-agent__readiness--ready" : ""}`} aria-live="polite">{!native ? "데스크톱 앱에서 실행할 수 있습니다." : busy ? "에이전트가 작업 중입니다. 중지 버튼으로 멈출 수 있습니다." : !model ? "실행할 대화 모델이 없습니다. Models에서 모델을 다운로드해 주세요." : !(project || selection) ? "프로젝트 폴더 또는 편집할 영역을 선택해 주세요." : !task.trim() ? "준비 완료 · 아래에 작업 지시를 입력하세요." : "실행 준비 완료 · 작업 실행 또는 Ctrl+Enter"}</p>
       <div className="coding-agent__actions coding-agent__target-actions">
         <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
           if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ block: 'nearest' }); }

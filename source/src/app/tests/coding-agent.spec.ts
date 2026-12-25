@@ -243,3 +243,18 @@ test('native Agent probes tools, changes real project through host, approves com
   await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
   expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual(['Write-Output test']);
 });
+
+
+test('Agent automatically selects a downloaded model beside the request input', async ({ page }) => {
+  await nativeProject(page, { 'app.js': 'old' });
+  await mockModel(page);
+  await page.route(/\/api\/v1\/health(?:\?.*)?$/, route => route.fulfill({ json: {
+    status: 'ok', version: 'test', model_loaded: '', all_models_loaded: [],
+  } }));
+  await page.goto('/#/agent');
+  const composer = page.locator('.coding-agent__composer');
+  await expect(composer.locator('#coding-agent-model')).toHaveValue(model);
+  await composer.locator('#coding-agent-task').fill('Review app.js');
+  await expect(composer.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
+  await expect(composer.locator('.coding-agent__readiness')).toContainText('실행 준비 완료');
+});
