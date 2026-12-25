@@ -145,14 +145,15 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   await expect(page.getByLabel('작업 명령', { exact: true })).toBeFocused();
   await page.getByLabel('작업 명령', { exact: true }).fill('선택한 old를 new로 수정해줘');
   await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
-  await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
+  await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
   await expect(editor).toHaveValue('before\nnew\nafter\n');
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe(original);
   await agent.locator('.coding-agent__changes summary').click();
   await agent.getByRole('button', { name: '이 선택 편집 되돌리기', exact: true }).click();
   await expect(editor).toHaveValue(original);
+  await page.getByLabel('작업 명령', { exact: true }).fill('선택한 old를 new로 수정해줘');
   await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
-  await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
+  await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
   await expect(editor).toHaveValue('before\nnew\nafter\n');
   await editor.press('Control+s');
   await expect.poll(() => page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe('before\nnew\nafter\n');
@@ -231,7 +232,7 @@ test('native Agent probes tools, changes real project through host, approves com
   expect(taskTurns.get('파일을 만들고 테스트해줘')).toBe(2);
   expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual([]);
   await approval.getByRole('button', { name: '이 명령 실행', exact: true }).click();
-  await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
+  await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
   await expect(agent.locator('.coding-agent__timeline')).toContainText('승인한 테스트 명령 성공');
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles['hello.txt'])).toBe('hello agent\n');
   expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual(['Write-Output test']);
@@ -244,10 +245,11 @@ test('native Agent probes tools, changes real project through host, approves com
     element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', code: 'NumpadEnter', keyCode: 229, isComposing: true, ctrlKey: true, bubbles: true, cancelable: true }));
   });
   await expect(approval).toBeVisible();
-  await expect(page.getByLabel('작업 명령', { exact: true })).toHaveValue('중지 IME 단축키 확인');
+  await expect(page.getByLabel('작업 명령', { exact: true })).toHaveValue('');
+  await expect(agent.getByLabel('제출한 작업')).toContainText('중지 IME 단축키 확인');
   await page.keyboard.press('Escape');
   await expect(approval).toHaveCount(0);
-  await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
+  await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
   expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual(['Write-Output test']);
 });
 
@@ -320,9 +322,114 @@ test('Agent animates the command border, reports response metrics, and clears ac
   await expect(command).toHaveAttribute('aria-busy', 'false');
   await expect(command).not.toHaveClass(/command--busy/);
   await expect(metrics).toContainText('실행 종료');
+  await page.getByLabel('작업 명령', { exact: true }).fill('다시 검토해줘');
   await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
   await expect(metrics).toContainText('측정 중');
   await expect(metrics).not.toContainText('321 tok');
   await agent.getByRole('button', { name: '중지', exact: true }).click();
   await expect(command).toHaveAttribute('aria-busy', 'false');
 });
+
+test('submitted commands clear the input, queue in order, support cancellation and preserve the next draft', async ({ page }, testInfo) => {
+  await nativeProject(page);
+  await mockModel(page);
+  let releaseFirst!: () => void;
+  const gate = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const started: string[] = [];
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((item: any) => item.role === 'tool');
+    const probe = body.tools.some((item: any) => item.function.name === 'agent_capability_check');
+    const task = body.messages[1].content;
+    const call = (name: string, args: unknown) => ({ id: 'queue-call', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    if (!probe && !results.length) {
+      started.push(task);
+      if (task === '첫 번째 작업') await gate;
+    }
+    const message = probe ? results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', content: '', tool_calls: [call('agent_capability_check', { challenge: task })] }
+      : results.length ? { role: 'assistant', content: task + ' 완료' }
+        : { role: 'assistant', content: '', tool_calls: [call('list_project_files', {})] };
+    await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  const input = page.getByLabel('작업 명령', { exact: true });
+  const submitted = agent.getByLabel('제출한 작업');
+  await input.fill('첫 번째 작업');
+  await input.press('Control+Enter');
+  await expect.poll(() => started).toEqual(['첫 번째 작업']);
+  await expect(input).toHaveValue('');
+  await expect(input).toBeEditable();
+  await expect(submitted).toContainText('첫 번째 작업');
+  await input.fill('취소할 작업');
+  await agent.getByRole('button', { name: '대기열에 추가', exact: true }).click();
+  await input.fill('세 번째 작업');
+  await input.press('Control+Enter');
+  await expect(input).toHaveValue('');
+  await expect(submitted).toContainText('대기 2개');
+  await agent.getByRole('button', { name: '대기 취소: 취소할 작업', exact: true }).click();
+  await expect(submitted).toContainText('대기 1개');
+  await input.fill('아직 보내지 않은 초안');
+  expect(started).toEqual(['첫 번째 작업']);
+  const submittedBox = await submitted.boundingBox();
+  const inputBox = await input.boundingBox();
+  expect(submittedBox!.y + submittedBox!.height).toBeLessThan(inputBox!.y);
+  await expect(agent.getByRole('button', { name: '대기열에 추가', exact: true })).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('agent-command-queue.png') });
+  releaseFirst();
+  await expect.poll(() => started).toEqual(['첫 번째 작업', '세 번째 작업']);
+  await expect(submitted.locator('.coding-agent__submitted-task--done')).toHaveCount(2);
+  await expect(submitted.locator('.coding-agent__submitted-task--cancelled')).toHaveCount(1);
+  await expect(input).toHaveValue('아직 보내지 않은 초안');
+  await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
+  await expect(agent.locator('.coding-agent__timeline')).toContainText('첫 번째 작업 완료');
+  await expect(agent.locator('.coding-agent__timeline')).toContainText('세 번째 작업 완료');
+});
+
+for (const outcome of ['stop', 'error']) {
+  test(`queue pauses after ${outcome} and resumes only on request`, async ({ page }) => {
+    await nativeProject(page);
+    await mockModel(page);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const started: string[] = [];
+    await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+      const body = route.request().postDataJSON();
+      const results = body.messages.filter((item: any) => item.role === 'tool');
+      const probe = body.tools.some((item: any) => item.function.name === 'agent_capability_check');
+      const task = body.messages[1].content;
+      const call = (name: string, args: unknown) => ({ id: 'pause-call', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      if (!probe && !results.length) {
+        started.push(task);
+        if (task === '첫 작업') {
+          await gate;
+          await route.fulfill({ status: 500, json: { error: { message: 'test error' } } });
+          return;
+        }
+      }
+      const message = probe ? results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+        : { role: 'assistant', content: '', tool_calls: [call('agent_capability_check', { challenge: task })] }
+        : results.length ? { role: 'assistant', content: '다음 작업 완료' }
+          : { role: 'assistant', content: '', tool_calls: [call('list_project_files', {})] };
+      await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+    });
+    await page.goto('/#/agent');
+    const agent = page.locator('.coding-agent');
+    const input = page.getByLabel('작업 명령', { exact: true });
+    const submitted = agent.getByLabel('제출한 작업');
+    await input.fill('첫 작업');
+    await input.press('Control+Enter');
+    await expect.poll(() => started).toEqual(['첫 작업']);
+    await input.fill('다음 작업');
+    await input.press('Control+Enter');
+    if (outcome === 'stop') await agent.getByRole('button', { name: '중지', exact: true }).click();
+    release();
+    await expect(submitted).toContainText('일시정지');
+    await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
+    expect(started).toEqual(['첫 작업']);
+    await agent.getByRole('button', { name: '대기열 계속 실행', exact: true }).click();
+    await expect(submitted.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
+    expect(started).toEqual(['첫 작업', '다음 작업']);
+  });
+}

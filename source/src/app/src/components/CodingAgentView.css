@@ -101,3 +101,15 @@
 .coding-agent__metrics > small { flex-basis: 100%; font-size: 11px; }
 @keyframes coding-agent-orbit { to { --agent-glow-angle: 360deg; } }
 @media (prefers-reduced-motion: reduce) { .coding-agent__command--busy::before, .coding-agent__command--busy::after { animation: none; } }
+
+.coding-agent__submitted { border: 1px solid var(--border, #666); border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+.coding-agent__submitted > .coding-agent__actions { margin-bottom: 8px; font-size: 12px; }
+.coding-agent__submitted-list { max-height: 170px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.coding-agent__submitted-task { border-left: 3px solid #94a3b8; border-radius: 5px; background: var(--bg-secondary, #242424); padding: 8px 10px; }
+.coding-agent__submitted-task > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; }
+.coding-agent__submitted-task small { flex: 1; overflow-wrap: anywhere; min-width: 100px; }
+.coding-agent__submitted-task p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font-size: 13px; }
+.coding-agent__submitted-task--running { border-left-color: #60a5fa; }
+.coding-agent__submitted-task--done { border-left-color: #34d399; }
+.coding-agent__submitted-task--error { border-left-color: #f87171; }
+.coding-agent__submitted-task--waiting { border-left-color: #a78bfa; }
