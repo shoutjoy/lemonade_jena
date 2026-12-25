@@ -4,6 +4,11 @@
   "serverVersion": "2026.43.3.0",
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
+    "coding-agent-workspace",
+    "agent-model-roundtrip-probe",
+    "approved-project-shell-tests",
+    "agent-command-cancellation",
+    "agent-file-change-review",
     "ctrl-l-original-edit-agent",
     "selection-agent-undo",
     "selection-agent-no-new-files",
@@ -54,7 +59,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "FB7855A9D3C5461DB04B5A60D735016A5FE2C28F01F2C6DE7B9D45A3B1561369"
+      "sha256": "A5CC05FB249BD70E60522DCB12E36726F82C7075A4E314FFF8F334B02C941719"
     },
     {
       "path": "bin\\lemonade-app.cmd",

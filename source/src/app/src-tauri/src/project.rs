@@ -11,7 +11,10 @@ use std::{
 };
 
 #[derive(Default)]
-pub(crate) struct Projects(Mutex<HashMap<String, PathBuf>>);
+pub(crate) struct Projects(
+    Mutex<HashMap<String, PathBuf>>,
+    Mutex<HashMap<String, std::sync::Arc<tokio::sync::Notify>>>,
+);
 
 #[derive(Serialize)]
 pub(crate) struct Project {
@@ -513,9 +516,234 @@ pub(crate) fn write_project_files(
     write_files(&root(&state, &id)?, &files)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandResult {
+    stdout: String,
+    stderr: String,
+    exit_code: Option<i32>,
+    timed_out: bool,
+    cancelled: bool,
+}
+
+async fn command_output(mut stream: impl tokio::io::AsyncRead + Unpin) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut output = Vec::new();
+    let mut buffer = [0; 8192];
+    let mut truncated = false;
+    loop {
+        match stream.read(&mut buffer).await {
+            Ok(0) => break,
+            Ok(count) => {
+                let keep = count.min((64 * 1024usize).saturating_sub(output.len()));
+                output.extend_from_slice(&buffer[..keep]);
+                truncated |= keep < count;
+            }
+            Err(e) => {
+                output.extend_from_slice(format!("\n[output read error: {e}]").as_bytes());
+                break;
+            }
+        }
+    }
+    let mut output = String::from_utf8_lossy(&output).into_owned();
+    if truncated {
+        output.push_str("\n[output truncated at 64 KiB]");
+    }
+    output
+}
+
+async fn stop_command(child: &mut tokio::process::Child) {
+    if let Some(id) = child.id() {
+        #[cfg(windows)]
+        {
+            let mut kill = tokio::process::Command::new("taskkill.exe");
+            kill.args(["/PID", &id.to_string(), "/T", "/F"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(0x08000000);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), kill.status()).await;
+        }
+        #[cfg(unix)]
+        {
+            let _ = tokio::process::Command::new("kill")
+                .args(["-KILL", "--", &format!("-{id}")])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .await;
+        }
+    }
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
+async fn execute_command(
+    root: &Path,
+    command: &str,
+    timeout: std::time::Duration,
+    cancel: std::sync::Arc<tokio::sync::Notify>,
+) -> Result<CommandResult, String> {
+    if command.trim().is_empty() || command.len() > 8192 || command.contains('\0') {
+        return Err("명령은 비어 있지 않은 8KB 이하 문자열이어야 합니다.".into());
+    }
+    if !root.is_dir() || root.canonicalize().map_err(error)? != root {
+        return Err("프로젝트 경로가 변경되었습니다. 폴더를 다시 선택해 주세요.".into());
+    }
+    #[cfg(windows)]
+    let mut process = {
+        let mut process = tokio::process::Command::new("powershell.exe");
+        process.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]);
+        process.creation_flags(0x08000000);
+        process
+    };
+    #[cfg(not(windows))]
+    let mut process = {
+        let mut process = tokio::process::Command::new("sh");
+        process.args(["-c", command]);
+        #[cfg(unix)]
+        process.process_group(0);
+        process
+    };
+    let mut child = process
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(error)?;
+    let mut stdout = tokio::spawn(command_output(child.stdout.take().ok_or("stdout unavailable")?));
+    let mut stderr = tokio::spawn(command_output(child.stderr.take().ok_or("stderr unavailable")?));
+    let deadline = tokio::time::Instant::now() + timeout;
+    let status = tokio::select! {
+        result = tokio::time::timeout_at(deadline, child.wait()) => Some(result),
+        _ = cancel.notified() => None,
+    };
+    let cancelled = status.is_none();
+    let (exit_code, mut timed_out) = match status {
+        Some(Ok(Ok(status))) => (status.code(), false),
+        Some(Ok(Err(e))) => {
+            stop_command(&mut child).await;
+            stdout.abort();
+            stderr.abort();
+            return Err(error(e));
+        }
+        Some(Err(_)) | None => {
+            stop_command(&mut child).await;
+            (None, !cancelled)
+        }
+    };
+    let output_deadline = if timed_out || cancelled {
+        tokio::time::Instant::now() + std::time::Duration::from_secs(2)
+    } else {
+        deadline
+    };
+    let outputs = tokio::time::timeout_at(output_deadline, async {
+        let (out, err) = tokio::join!(&mut stdout, &mut stderr);
+        (out.unwrap_or_default(), err.unwrap_or_default())
+    }).await;
+    let (stdout_text, stderr_text) = match outputs {
+        Ok(output) => output,
+        Err(_) => {
+            timed_out = true;
+            stop_command(&mut child).await;
+            stdout.abort();
+            stderr.abort();
+            (String::new(), "명령 출력 수집 시간이 초과되었습니다. 백그라운드 서버 명령 대신 종료되는 검증 명령을 사용하세요.".into())
+        }
+    };
+    Ok(CommandResult { stdout: stdout_text, stderr: stderr_text, exit_code, timed_out, cancelled })
+}
+
+#[tauri::command]
+pub(crate) async fn run_project_command(
+    state: tauri::State<'_, Projects>,
+    id: String,
+    command: String,
+    run_id: String,
+) -> Result<CommandResult, String> {
+    let root = root(&state, &id)?;
+    if run_id.is_empty() || run_id.len() > 128 {
+        return Err("실행 ID가 올바르지 않습니다.".into());
+    }
+    let cancel = std::sync::Arc::new(tokio::sync::Notify::new());
+    {
+        let mut running = state.1.lock().map_err(error)?;
+        if running.contains_key(&run_id) {
+            return Err("같은 실행 ID의 명령이 이미 실행 중입니다.".into());
+        }
+        running.insert(run_id.clone(), cancel.clone());
+    }
+    let result = execute_command(&root, &command, std::time::Duration::from_secs(60), cancel).await;
+    state.1.lock().map_err(error)?.remove(&run_id);
+    result
+}
+
+#[tauri::command]
+pub(crate) fn cancel_project_command(
+    state: tauri::State<'_, Projects>,
+    run_id: String,
+) -> Result<(), String> {
+    if let Some(cancel) = state.1.lock().map_err(error)?.get(&run_id) {
+        cancel.notify_one();
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn command_execution_uses_selected_directory_and_captures_failures() {
+        let dir = test_directory("commands");
+        fs::write(dir.join("marker.txt"), "project-marker").unwrap();
+        #[cfg(windows)]
+        let script = "Get-Content marker.txt; [Console]::Error.WriteLine('failure-marker'); exit 7";
+        #[cfg(not(windows))]
+        let script = "cat marker.txt; echo failure-marker >&2; exit 7";
+        let result = execute_command(&dir, script, std::time::Duration::from_secs(15), Default::default()).await.unwrap();
+        assert!(result.stdout.contains("project-marker"));
+        assert!(result.stderr.contains("failure-marker"));
+        assert_eq!(result.exit_code, Some(7));
+        assert!(!result.timed_out && !result.cancelled);
+        assert!(execute_command(&dir, " ", std::time::Duration::from_secs(1), Default::default()).await.is_err());
+        remove_test_directory(dir);
+    }
+
+    #[tokio::test]
+    async fn command_timeout_and_cancellation_stop_running_processes() {
+        let dir = test_directory("command-stop");
+        #[cfg(windows)]
+        let script = "Start-Sleep -Seconds 20; Set-Content should-not-exist.txt late";
+        #[cfg(not(windows))]
+        let script = "sleep 20; echo late > should-not-exist.txt";
+        let result = execute_command(&dir, script, std::time::Duration::from_millis(300), Default::default()).await.unwrap();
+        assert!(result.timed_out && !result.cancelled);
+        assert_eq!(result.exit_code, None);
+        let cancel = std::sync::Arc::new(tokio::sync::Notify::new());
+        let notifier = cancel.clone();
+        let signal = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            notifier.notify_one();
+        });
+        let result = execute_command(&dir, script, std::time::Duration::from_secs(15), cancel).await.unwrap();
+        signal.await.unwrap();
+        assert!(result.cancelled && !result.timed_out);
+        assert_eq!(result.exit_code, None);
+        assert!(!dir.join("should-not-exist.txt").exists());
+        remove_test_directory(dir);
+    }
+
+    #[tokio::test]
+    async fn command_output_is_bounded_while_pipe_is_drained() {
+        let input = vec![b'x'; 128 * 1024];
+        let output = command_output(input.as_slice()).await;
+        assert!(output.len() < 66 * 1024);
+        assert!(output.ends_with("[output truncated at 64 KiB]"));
+    }
+
     fn test_directory(name: &str) -> PathBuf {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target")

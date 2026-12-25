@@ -3077,6 +3077,21 @@ class LemonadeAPI {
     }
   }
 
+  async agentCompletion(
+    model: string, messages: ChatMessage[], tools: Record<string, unknown>[], signal: AbortSignal,
+  ): Promise<{ message: ChatMessage; finishReason: string }> {
+    const data = await this._json<Record<string, any>>('/api/v1/chat/completions', {
+      method: 'POST', includeSessionHeaders: true, signal,
+      body: { model, messages, tools, tool_choice: 'auto', stream: false, temperature: 0.2,
+        max_tokens: 2048, enable_thinking: false, think: false, chat_template_kwargs: { enable_thinking: false } },
+    });
+    if (data.error) throw new Error(data.error?.message || 'Agent completion failed');
+    const choice = data.choices?.[0];
+    if (!choice?.message || choice.message.role !== 'assistant') throw new Error('모델 응답 형식이 올바르지 않습니다.');
+    if (!['stop', 'tool_calls'].includes(choice.finish_reason)) throw new Error(`모델 응답이 완료되지 않았습니다 (${choice.finish_reason}). 도구를 실행하지 않았습니다.`);
+    return { message: choice.message, finishReason: choice.finish_reason };
+  }
+
   async chatCompletionOnce(
     model: string,
     messages: ChatMessage[],

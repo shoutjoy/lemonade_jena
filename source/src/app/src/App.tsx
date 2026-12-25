@@ -94,6 +94,7 @@ const loadModelManagerView = () => import(/* webpackChunkName: "view-models" */ 
 const loadMonitorView = () => import(/* webpackChunkName: "view-monitor" */ './components/MonitorView');
 
 
+const codingAgentView = createPreloadableView(() => import(/* webpackChunkName: "view-agent" */ './components/CodingAgentView'));
 const modelManagerView = createPreloadableView(loadModelManagerView);
 const backendManagerView = createPreloadableView(() => {
   // Start expensive backend discovery as soon as navigation intent/code preload
@@ -106,6 +107,7 @@ const monitorWorkspaceView = createPreloadableView(loadMonitorView);
 const connectWorkspaceView = createPreloadableView(() => import(/* webpackChunkName: "view-settings" */ './components/ConnectView'));
 const downloadManagerView = createPreloadableView(() => import(/* webpackChunkName: "download-manager" */ './components/DownloadManager'));
 
+const CodingAgentView = codingAgentView.View;
 const ModelManager = modelManagerView.View;
 const BackendManager = backendManagerView.View;
 const AppsView = appsWorkspaceView.View;
@@ -113,11 +115,12 @@ const MonitorView = monitorWorkspaceView.View;
 const ConnectView = connectWorkspaceView.View;
 const DownloadManager = downloadManagerView.View;
 
-type View = 'chat' | 'models' | 'backends' | 'apps' | 'monitor' | 'connect';
+type View = 'chat' | 'agent' | 'models' | 'backends' | 'apps' | 'monitor' | 'connect';
 type SimpleView = Exclude<View, 'monitor' | 'connect'>;
 type LazyWorkspace = Exclude<View, 'chat'>;
 
 const WORKSPACE_PRELOADERS: Record<LazyWorkspace, () => Promise<void>> = {
+  agent: codingAgentView.preload,
   models: async () => {
     await modelManagerView.preload();
     const module = await loadModelManagerView();
@@ -144,6 +147,7 @@ const NAVIGATION_DESTINATIONS: Array<{
   icon: Parameters<typeof Icon>[0]['name'];
 }> = [
   { id: 'chat', label: 'Chat', keywords: 'conversation messages', icon: 'chat' },
+  { id: 'agent', label: 'Agent', keywords: 'vibe coding code agent project 코딩 에이전트', icon: 'code' },
   { id: 'models', label: 'Models', keywords: 'model manager download load', icon: 'hard-drive' },
   { id: 'backends', label: 'Backends', keywords: 'runtime inference engine', icon: 'box' },
   { id: 'apps', label: 'Apps', keywords: 'clients integrations', icon: 'layers' },
@@ -228,7 +232,7 @@ class ViewErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
   }
 }
 
-const SIMPLE_VIEWS: SimpleView[] = ['chat', 'models', 'backends', 'apps'];
+const SIMPLE_VIEWS: SimpleView[] = ['chat', 'agent', 'models', 'backends', 'apps'];
 
 const ViewLoadingFallback: React.FC<{ label?: string }> = ({ label = 'Loading view' }) => (
   <div className="view-loading" role="status" aria-label={label} aria-live="polite">
@@ -397,6 +401,7 @@ const App: React.FC = () => {
   const { t } = useI18n();
   const [route, setRouteState] = useState<AppRoute>(loadSavedRoute);
   const view = route.view;
+  const [agentBusy, setAgentBusy] = useState(false);
   // Mount only the active workspace on cold start. Once a workspace has been
   // visited it stays mounted (hidden when inactive) so navigation still
   // preserves its local UI state without paying for every view up front.
@@ -1045,6 +1050,7 @@ const App: React.FC = () => {
             <button
               key={id}
               className={view === id ? 'is-active' : ''}
+              disabled={agentBusy && id !== 'agent'}
               onPointerEnter={() => {
                 if (id !== 'chat') void WORKSPACE_PRELOADERS[id as LazyWorkspace]().catch(() => undefined);
               }}
@@ -1062,7 +1068,7 @@ const App: React.FC = () => {
               <span className="nav-label">{t(label)}</span>
             </button>
           ))}
-          <button type="button" aria-label="Explorer" aria-controls="code-workspace-panel" title="프로젝트 Explorer 열기·접기" onClick={() => { if (view === 'chat') openCodeWorkspace({ toggle: true }); else { setView('chat'); openCodeWorkspace(); } }}><Icon name="file" size={14} /><span className="nav-label">Explorer</span></button>
+          <button type="button" aria-label="Explorer" aria-controls="code-workspace-panel" title="프로젝트 Explorer 열기·접기" onClick={() => { if (view === 'chat' || view === 'agent') openCodeWorkspace({ toggle: true }); else { setView('chat'); openCodeWorkspace(); } }}><Icon name="file" size={14} /><span className="nav-label">Explorer</span></button>
         </nav>
 
         <div className="titlebar__right" data-tauri-drag-region>
@@ -1256,7 +1262,7 @@ const App: React.FC = () => {
       )}
 
       <div className="coding-shell">
-      <CodeWorkspace key={clientDataResetNonce} disabled={false} visible={view === 'chat'} />
+      <CodeWorkspace key={clientDataResetNonce} disabled={agentBusy} visible={view === 'chat' || view === 'agent'} />
       <main id="main-content" tabIndex={-1} className="view-container">
         {mountedViewsRef.current.has('chat') && (
           <div className="view-slot" hidden={view !== 'chat'}>
@@ -1277,6 +1283,15 @@ const App: React.FC = () => {
                 onOpenModelDetails={openModelDetails}
                 onRefresh={handleRefreshModels}
               />
+            </ViewErrorBoundary>
+          </div>
+        )}
+        {mountedViewsRef.current.has('agent') && (
+          <div className="view-slot" hidden={view !== 'agent'}>
+            <ViewErrorBoundary view="Agent">
+              <Suspense fallback={<ViewLoadingFallback label="코딩 에이전트 여는 중" />}>
+                <CodingAgentView key={clientDataResetNonce} isVisible={view === 'agent'} currentModel={currentModel} serverModels={serverModels} onBusyChange={setAgentBusy} />
+              </Suspense>
             </ViewErrorBoundary>
           </div>
         )}

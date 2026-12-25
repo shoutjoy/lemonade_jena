@@ -193,6 +193,8 @@ pub fn run() {
             project::list_project_directory,
             project::read_project_file,
             project::write_project_files,
+            project::run_project_command,
+            project::cancel_project_command,
             mcp_client::mcp_client_action,
             research::search_research,
         ])
