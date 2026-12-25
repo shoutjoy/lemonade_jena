@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 
 const root = path.resolve(__dirname, '../../../..');
 const evidence = path.join(root, '.test-work', 'generated-files');
+const debugPort = Number(process.env.LEMONADE_SMOKE_CDP_PORT || 9228);
 fs.mkdirSync(evidence, { recursive: true });
 const fixture = {
   id: 'generated-files-test', title: '다운로드 검증', updatedAt: 1000, model: null,
@@ -16,16 +17,16 @@ const fixture = {
 };
 
 (async () => {
-  const profile = path.join(evidence, 'profile');
+  const profile = path.join(evidence, `profile-${process.pid}`);
   const executable = path.join(root, 'payload/app/lemonade-app.exe');
   const child = spawn(executable, [], { windowsHide: true, stdio: 'ignore', env: {
     ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9228 --enable-automation',
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort} --enable-automation`,
   } });
   let browser;
   try {
     for (let attempt = 0; attempt < 60; attempt++) {
-      try { browser = await chromium.connectOverCDP('http://127.0.0.1:9228'); break; }
+      try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`); break; }
       catch { await new Promise(resolve => setTimeout(resolve, 500)); }
     }
     assert.ok(browser, 'Native test WebView2 did not start');
