@@ -1,0 +1,203 @@
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, fs, io::Read, path::{Path, PathBuf}, sync::{atomic::{AtomicU64, Ordering}, Mutex}};
+
+#[derive(Default)]
+pub(crate) struct Projects(Mutex<HashMap<String, PathBuf>>);
+
+#[derive(Serialize)]
+pub(crate) struct Project { id: String, path: String }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectFile {
+    name: String,
+    content: String,
+    expected_content: Option<String>,
+}
+
+fn error(error: impl std::fmt::Display) -> String { error.to_string() }
+
+fn register(state: &Projects, path: PathBuf) -> Result<Project, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let path = path.canonicalize().map_err(error)?;
+    let id = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
+    state.0.lock().map_err(error)?.insert(id.clone(), path.clone());
+    Ok(Project { id, path: path.display().to_string() })
+}
+
+fn root(state: &Projects, id: &str) -> Result<PathBuf, String> {
+    state.0.lock().map_err(error)?.get(id).cloned().ok_or("프로젝트 폴더를 다시 선택해 주세요.".into())
+}
+
+fn validate_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 720 || name.split('/').any(|part| {
+        let stem = part.split('.').next().unwrap_or("").to_uppercase();
+        part.is_empty() || part == "." || part == ".." || part.ends_with(['.', ' '])
+            || part.chars().any(|c| c.is_control() || "<>:\\|?*\"".contains(c))
+            || ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+            || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+    }) { return Err("안전한 상대 파일 경로를 사용해 주세요.".into()); }
+    Ok(())
+}
+
+fn checked_path(root: &Path, name: &str) -> Result<PathBuf, String> {
+    validate_name(name)?;
+    let mut path = root.to_path_buf();
+    for part in name.split('/') {
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if meta.file_attributes() & 0x400 != 0 { return Err("연결된 폴더/파일은 지원하지 않습니다.".into()); }
+                }
+                if meta.file_type().is_symlink() || !path.canonicalize().map_err(error)?.starts_with(root) {
+                    return Err("선택한 폴더 밖에는 접근할 수 없습니다.".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(error(e)),
+        }
+    }
+    Ok(path)
+}
+
+fn read_text(path: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(path).map_err(error)?.take(5 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(error)?;
+    if bytes.len() > 5 * 1024 * 1024 { return Err("텍스트 파일은 5MB까지 지원합니다.".into()); }
+    if bytes.contains(&0) { return Err("바이너리 파일은 편집할 수 없습니다.".into()); }
+    String::from_utf8(bytes).map_err(error)
+}
+
+#[tauri::command]
+pub(crate) async fn select_project(state: tauri::State<'_, Projects>) -> Result<Option<Project>, String> {
+    let folder = rfd::AsyncFileDialog::new().set_title("프로젝트 폴더 선택 (새 폴더 만들기 가능)").pick_folder().await;
+    folder.map(|folder| register(&state, folder.path().to_path_buf())).transpose()
+}
+
+#[tauri::command]
+pub(crate) fn create_project_folder(state: tauri::State<'_, Projects>, id: String, name: String) -> Result<Project, String> {
+    let parent = root(&state, &id)?;
+    validate_name(&name)?;
+    if name.contains('/') { return Err("새 폴더 이름 하나를 입력해 주세요.".into()); }
+    let path = checked_path(&parent, &name)?;
+    fs::create_dir(&path).map_err(error)?;
+    register(&state, path)
+}
+
+#[derive(Serialize)]
+pub(crate) struct FileList { files: Vec<String>, truncated: bool }
+
+fn list(root: &Path, dir: &Path, depth: usize, result: &mut FileList) -> Result<(), String> {
+    if depth > 12 { result.truncated = true; return Ok(()); }
+    let mut entries = fs::read_dir(dir).map_err(error)?.collect::<Result<Vec<_>, _>>().map_err(error)?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        if result.files.len() >= 1000 { result.truncated = true; break; }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || ["node_modules", "target", "dist", "models", "__pycache__"].contains(&name.as_str()) { continue; }
+        let relative = entry.path().strip_prefix(root).map_err(error)?.to_string_lossy().replace('\\', "/");
+        let Ok(path) = checked_path(root, &relative) else { continue; };
+        if path.is_dir() { list(root, &path, depth + 1, result)?; }
+        else if path.is_file() { result.files.push(relative); }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn list_project_files(state: tauri::State<'_, Projects>, id: String) -> Result<FileList, String> {
+    let root = root(&state, &id)?;
+    let mut result = FileList { files: vec![], truncated: false };
+    list(&root, &root, 0, &mut result)?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub(crate) fn read_project_file(state: tauri::State<'_, Projects>, id: String, name: String) -> Result<String, String> {
+    read_text(&checked_path(&root(&state, &id)?, &name)?)
+}
+
+fn write_files(root: &Path, files: &[ProjectFile]) -> Result<(), String> {
+    if files.is_empty() || files.len() > 100 || files.iter().map(|f| f.content.len()).sum::<usize>() > 5 * 1024 * 1024 {
+        return Err("파일은 1~100개, 전체 5MB까지 지원합니다.".into());
+    }
+    let mut names = std::collections::HashSet::new();
+    let mut paths = vec![];
+    for file in files {
+        if !names.insert(file.name.to_lowercase()) { return Err("파일 이름이 중복됩니다.".into()); }
+        let path = checked_path(root, &file.name)?;
+        if path.exists() {
+            if file.expected_content.as_ref() != Some(&read_text(&path)?) {
+                return Err(format!("{}: 기존 파일을 먼저 읽어 주세요. 내용이 변경되었다면 다시 읽고 수정해야 합니다.", file.name));
+            }
+        } else if file.expected_content.is_some() {
+            return Err(format!("{}: 파일이 삭제되었습니다. 새로고침해 주세요.", file.name));
+        }
+        paths.push(path);
+    }
+    for (file, path) in files.iter().zip(paths) {
+        fs::create_dir_all(path.parent().ok_or("잘못된 경로")?).map_err(error)?;
+        checked_path(root, &file.name)?;
+        use std::io::Write;
+        static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
+        let temp = path.with_file_name(format!(".lemonade-{}-{}.tmp", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
+        let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(error)?;
+        let result = (|| {
+            output.write_all(file.content.as_bytes()).map_err(error)?;
+            output.sync_all().map_err(error)?;
+            drop(output);
+            checked_path(root, &file.name)?;
+            if let Some(expected) = &file.expected_content {
+                if read_text(&path)? != *expected { return Err(format!("{}: 내용이 변경되었습니다.", file.name)); }
+                fs::rename(&temp, &path).map_err(error)?;
+            } else {
+                let mut destination = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(error)?;
+                if let Err(e) = destination.write_all(file.content.as_bytes()).and_then(|_| destination.sync_all()) {
+                    drop(destination);
+                    let _ = fs::remove_file(&path);
+                    return Err(error(e));
+                }
+                fs::remove_file(&temp).map_err(error)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() { let _ = fs::remove_file(&temp); }
+        result?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn write_project_files(state: tauri::State<'_, Projects>, id: String, files: Vec<ProjectFile>) -> Result<(), String> {
+    write_files(&root(&state, &id)?, &files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn project_creation_edit_conflict_and_paths() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("project-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let state = Projects::default();
+        assert!(root(&state, "unselected").is_err());
+        let project = register(&state, dir.clone()).unwrap();
+        assert_eq!(root(&state, &project.id).unwrap(), dir);
+        for name in ["../escape", "/root", "C:/root", "a\\b", "CON.txt", "a/../b", "a.", ""] { assert!(checked_path(&dir, name).is_err(), "{name}"); }
+        let make = |text: &str, expected: Option<&str>| ProjectFile { name: "src/hello.txt".into(), content: text.into(), expected_content: expected.map(str::to_owned) };
+        write_files(&dir, &[make("안녕", None)]).unwrap();
+        assert!(write_files(&dir, &[make("wrong", None)]).is_err());
+        assert!(write_files(&dir, &[make("wrong", Some("stale"))]).is_err());
+        write_files(&dir, &[make("수정됨", Some("안녕"))]).unwrap();
+        assert_eq!(read_text(&dir.join("src/hello.txt")).unwrap(), "수정됨");
+        let mut result = FileList { files: vec![], truncated: false };
+        list(&dir, &dir, 0, &mut result).unwrap();
+        assert_eq!(result.files, vec!["src/hello.txt"]);
+        assert!(dir.starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("target").canonicalize().unwrap()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

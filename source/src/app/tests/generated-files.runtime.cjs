@@ -4,6 +4,7 @@ const path = require('node:path');
 const ts = require('typescript');
 const { spawnSync } = require('node:child_process');
 const cache = new Map();
+let nativeInvoke;
 function load(filename) {
   filename = path.resolve(__dirname, filename);
   if (cache.has(filename)) return cache.get(filename);
@@ -13,7 +14,7 @@ function load(filename) {
   }).outputText;
   Function('require', 'exports', 'module', compiled)(name => name.startsWith('.')
     ? load(path.relative(__dirname, path.resolve(path.dirname(filename), name + '.ts')))
-    : require(name), mod.exports, mod);
+    : name === '@tauri-apps/api/core' ? { invoke: (...args) => nativeInvoke(...args) } : require(name), mod.exports, mod);
   cache.set(filename, mod.exports);
   return mod.exports;
 }
@@ -46,5 +47,33 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
   global.document = { createElement: () => ({ style: {}, click() { clicked = true; }, remove() {} }), body: { appendChild() {} } };
   assert.equal(await files.saveGeneratedFile(blocks[0]), '다운로드를 시작했습니다.');
   assert.equal(clicked, true);
+  const calls = [];
+  let changeEvents = 0;
+  global.window = { __TAURI_INTERNALS__: true, dispatchEvent() { changeEvents++; } };
+  nativeInvoke = async (command, args) => {
+    calls.push({ command, args });
+    if (command === 'list_project_files') return { files: ['src/main.py'], truncated: false };
+    if (command === 'read_project_file') return 'print("before")\n';
+    if (command === 'write_project_files') return;
+    throw new Error(`Unexpected native command: ${command}`);
+  };
+  const project = { id: 'selected-project', path: 'C:/test-project' };
+  const projectRuntime = buildFileRuntime('', project);
+  assert.equal(runtime.tools.length, 2);
+  assert.equal(projectRuntime.tools.length, 5);
+  const projectCall = (name, args = {}) => projectRuntime.execute({ id: 'project', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+  assert.deepEqual(JSON.parse((await projectCall('list_project_files')).content).files, ['src/main.py']);
+  const original = JSON.parse((await projectCall('read_project_file', { name: 'src/main.py' })).content).content;
+  const edits = [{ name: 'src/main.py', content: 'print("after")\n', expectedContent: original }, { name: 'README.md', content: '# App', expectedContent: null }];
+  assert.equal(JSON.parse((await projectCall('write_project_files', { files: edits })).content).status, 'saved');
+  assert.deepEqual(calls.at(-1), { command: 'write_project_files', args: { id: project.id, files: edits } });
+  assert.equal(changeEvents, 1);
+  const callCount = calls.length;
+  assert.equal((await projectCall('write_project_files', { files: [{ name: '../escape.py', content: '' }] })).error, true);
+  assert.equal(calls.length, callCount);
+  nativeInvoke = async () => { throw new Error('File changed externally'); };
+  assert.equal((await projectCall('write_project_files', { files: edits })).error, true);
+  assert.equal(changeEvents, 1);
   console.log('Generated files: paths, UTF-8 ZIP/CRC interoperability, tools, persistence, browser download passed.');
+  console.log('Project tools: selected-folder catalog, list/read/edit/create routing, original content, native errors and refresh events passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

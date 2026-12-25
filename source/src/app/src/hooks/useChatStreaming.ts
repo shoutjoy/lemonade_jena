@@ -355,17 +355,20 @@ export function useChatStreaming(
                   });
                 }
               }
+              const followupPrompt = toolCalls.some(call => ['list_project_files', 'read_project_file', 'write_project_files'].includes(call.function.name))
+                ? 'Continue the requested project work using the file tools until the task is complete. Listing or reading files is only preparation: if the user requested changes, write the files. Before editing existing files, read them and provide exact expectedContent. If a write fails, inspect the error and current files before retrying. When finished, report saved filenames and any unfinished work. Never claim execution or testing occurred.'
+                : TOOL_FOLLOWUP_PROMPT;
               const guidance = loopNotice?.action === 'stop'
                 ? `${loopNotice.reason}. Tools are now disabled for this response. Explain what you completed and what remains unfinished, without claiming further actions succeeded. Include any relevant generated code in your answer for the user to inspect.`
                 : loopNotice?.action === 'warn'
-                  ? `${TOOL_FOLLOWUP_PROMPT}
+                  ? `${followupPrompt}
 
 Possible tool loop: ${loopNotice.reason}. Do not repeat identical calls with unchanged results. Try a different approach, wait for real progress, or explain the blocker.`
                   : blockedReasons.some(Boolean)
-                    ? `${TOOL_FOLLOWUP_PROMPT}
+                    ? `${followupPrompt}
 
 Some tool calls were skipped after repeated identical failures. Other tools remain available; change the blocked call's arguments or choose a different tool.`
-                    : TOOL_FOLLOWUP_PROMPT;
+                    : followupPrompt;
               const followupContent = await directImageFollowupContent(
                 guidance, results, runtime?.resolveImageAttachment, controller.signal,
               );

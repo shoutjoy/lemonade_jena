@@ -5,6 +5,7 @@
 pub mod beacon;
 pub mod commands;
 mod research;
+mod project;
 pub mod events;
 pub mod settings;
 pub mod tray_launcher;
@@ -89,6 +90,7 @@ pub fn run() {
     }
 
     builder
+        .manage(project::Projects::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_deep_link::init())
@@ -180,6 +182,11 @@ pub fn run() {
             commands::renderer_ready,
             commands::save_markdown,
             commands::save_download,
+            project::select_project,
+            project::create_project_folder,
+            project::list_project_files,
+            project::read_project_file,
+            project::write_project_files,
             research::search_research,
         ])
         .run(tauri::generate_context!())

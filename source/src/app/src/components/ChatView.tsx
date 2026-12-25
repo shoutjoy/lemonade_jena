@@ -1,4 +1,7 @@
 import GeneratedFiles from './GeneratedFiles';
+import FileDownloadButton from './FileDownloadButton';
+import ProjectWorkspace from './ProjectWorkspace';
+import { useProject } from '../features/chatHistory/projectWorkspace';
 import { codeFiles, filesZip, saveDownload, uniqueFiles, validateFiles } from '../features/chatHistory/generatedFiles';
 import { buildFileRuntime } from '../tools/fileTools';
 import React, { Suspense, lazy, useState, useRef, useCallback, useEffect, useMemo } from 'react';
@@ -1083,6 +1086,7 @@ const ChatView: React.FC<ChatViewProps> = ({
   modelSelectionEpochRef.current = modelSelectionEpoch;
   const [incomingPrompt] = useState(readBrowserPromptDraft);
   const [inputValue, setInputValue] = useState(incomingPrompt);
+  const project = useProject();
   const [automaticResearchOptions, setAutomaticResearchOptions] = useState<ResearchOptions>({ academic: false, web: false });
   const [writingStyle, setWritingStyle] = useState<WritingStyle>(loadWritingStyle);
   const [researchBusy, setResearchBusy] = useState(false);
@@ -3632,7 +3636,7 @@ ${finalText}`
       }
     }
 
-    const activeToolRuntimes = [omniRuntime, selectedMcpRuntime, allowTools ? buildFileRuntime(conversationMarkdown({ title: 'Conversation', updatedAt: Date.now(), messages: [...priorMessages, userMessage] })) : null].filter(
+    const activeToolRuntimes = [omniRuntime, selectedMcpRuntime, allowTools ? buildFileRuntime(conversationMarkdown({ title: 'Conversation', updatedAt: Date.now(), messages: [...priorMessages, userMessage] }), project) : null].filter(
       (runtime): runtime is ChatToolRuntime => !!runtime && runtime.tools.length > 0,
     );
     let toolRuntime: ChatToolRuntime | null = activeToolRuntimes[0] || null;
@@ -5954,6 +5958,7 @@ ${index}`;
             </select>
           </label>
         </div>} />}
+        {modeSupportsChatCompletions && <ProjectWorkspace disabled={isBusy} />}
         <div className="composer__hint">{composerHint}</div>
         {toolsUnavailable && (
           <div className="composer__hint" role="status">
@@ -6443,8 +6448,8 @@ const MessageBubble: React.FC<{ message: Message; markdownContent?: string; acti
           }),
         ])} />
         {onContinue && <button type="button" className="message__action" disabled={actionsDisabled} onClick={onContinue}>이어쓰기</button>}
-        {message.markdownExport && markdownContent !== undefined && <div className="message__markdown-file">
-          <button type="button" className="btn btn--ghost" disabled={markdownSaving} onClick={async () => {
+        {message.markdownExport && markdownContent !== undefined && <div className="message__markdown-file generated-files">
+          <FileDownloadButton filename={message.markdownExport.filename} label={`${message.markdownExport.filename} 저장`} disabled={markdownSaving} onClick={async () => {
             setMarkdownSaving(true);
             setMarkdownSaveStatus('');
             try {
@@ -6453,7 +6458,7 @@ const MessageBubble: React.FC<{ message: Message; markdownContent?: string; acti
             } catch {
               setMarkdownSaveStatus('파일 저장에 실패했습니다. 파일 버튼을 눌러 다시 시도해 주세요.');
             } finally { setMarkdownSaving(false); }
-          }}><Icon name="download" size={16} /> {message.markdownExport.filename} 저장</button>
+          }} />
           <p role="status">{markdownSaveStatus}</p>
         </div>}
         {message.completionWarning && <p role="alert">{message.completionWarning}</p>}

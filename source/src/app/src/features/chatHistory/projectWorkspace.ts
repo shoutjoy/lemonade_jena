@@ -1,0 +1,53 @@
+import { useSyncExternalStore } from 'react';
+import { validateFiles, type GeneratedFile } from './generatedFiles';
+
+export interface Project { id: string; path: string }
+export interface ProjectEdit extends GeneratedFile { expectedContent?: string | null }
+let selected: Project | null = null;
+const listeners = new Set<() => void>();
+export const PROJECT_FILES_CHANGED = 'lemonade:project-files-changed';
+
+export function setProject(project: Project | null) {
+  selected = project;
+  listeners.forEach(listener => listener());
+}
+
+export function useProject() {
+  return useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => selected);
+}
+
+async function command<T>(name: string, args?: Record<string, unknown>): Promise<T> {
+  if (!window.__TAURI_INTERNALS__) throw new Error('폴더 작업은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.');
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<T>(name, args);
+}
+
+export const selectProject = () => command<Project | null>('select_project');
+export const createProjectFolder = (project: Project, name: string) => command<Project>('create_project_folder', { id: project.id, name });
+export const listProjectFiles = (project: Project) => command<{ files: string[]; truncated: boolean }>('list_project_files', { id: project.id });
+export const readProjectFile = (project: Project, name: string) => command<string>('read_project_file', { id: project.id, name: validateFiles([{ name, content: '' }])[0].name });
+
+export async function writeProjectFiles(project: Project, input: ProjectEdit[]) {
+  const files = validateFiles(input).map((file, index) => ({ ...file, expectedContent: input[index].expectedContent ?? null }));
+  if (files.some(file => file.expectedContent !== null && typeof file.expectedContent !== 'string')) throw new Error('기존 파일 내용이 올바르지 않습니다.');
+  await command<void>('write_project_files', { id: project.id, files });
+  window.dispatchEvent(new Event(PROJECT_FILES_CHANGED));
+}
+
+export async function saveFilesToProject(files: GeneratedFile[]): Promise<string> {
+  const validated = validateFiles(files);
+  const project = selected || await selectProject();
+  if (!project) return '폴더 선택을 취소했습니다.';
+  setProject(project);
+  const listing = await listProjectFiles(project);
+  const edits: ProjectEdit[] = [];
+  for (const file of validated) {
+    // A missing entry in a truncated listing still cannot overwrite an existing file: the host requires its original content.
+    const existing = listing.files.find(name => name.toLowerCase() === file.name.toLowerCase());
+    edits.push(existing ? { ...file, name: existing, expectedContent: await readProjectFile(project, existing) } : file);
+  }
+  const overwritten = edits.filter(file => file.expectedContent != null).map(file => file.name);
+  if (overwritten.length && !window.confirm(`다음 파일을 수정할까요?\n${overwritten.join('\n')}`)) return '저장을 취소했습니다.';
+  await writeProjectFiles(project, edits);
+  return `${project.path}에 ${files.length}개 파일을 저장했습니다.`;
+}

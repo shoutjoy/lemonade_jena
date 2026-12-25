@@ -1,0 +1,68 @@
+.generated-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.file-download {
+  --file-color: #cbd5e1;
+  --file-light-color: #475569;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  min-height: 62px;
+  padding: 10px 14px 10px 10px;
+  border: 1px solid color-mix(in srgb, var(--file-color) 50%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--file-color) 11%, var(--surface-1, #171717));
+  color: var(--file-color);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.file-download[data-file-kind="archive"] { --file-color: #8cbcff; --file-light-color: #1d4ed8; }
+.file-download[data-file-kind="python"] { --file-color: #f5d36b; --file-light-color: #854d0e; }
+.file-download[data-file-kind="shell"] { --file-color: #7ee3a8; --file-light-color: #166534; }
+.file-download[data-file-kind="markdown"] { --file-color: #c6a5ff; --file-light-color: #7e22ce; }
+.file-download[data-file-kind="javascript"] { --file-color: #fbbf78; --file-light-color: #9a3412; }
+.file-download[data-file-kind="typescript"] { --file-color: #72d7f7; --file-light-color: #0e7490; }
+.file-download[data-file-kind="web"] { --file-color: #f5a5c8; --file-light-color: #be185d; }
+.file-download[data-file-kind="data"] { --file-color: #a8d878; --file-light-color: #3f6212; }
+.file-download[data-file-kind="document"] { --file-color: #f7a5a5; --file-light-color: #b91c1c; }
+.file-download--bundle { background: color-mix(in srgb, #2563eb 27%, var(--surface-1, #171717)); border-color: #609dff; }
+.file-download:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--file-color) 22%, var(--surface-1, #171717));
+  border-color: var(--file-color);
+}
+.file-download:focus-visible { outline: 2px solid var(--file-color); outline-offset: 3px; }
+.file-download:disabled { opacity: .5; cursor: wait; }
+.file-download__badge {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 38px;
+  min-height: 40px;
+  padding: 4px;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+.file-download__label { min-width: 0; overflow-wrap: anywhere; }
+.file-download__arrow { display: flex; flex: 0 0 auto; }
+.generated-files > [role="status"] { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--text-secondary); }
+.generated-files > [role="status"]:empty { display: none; }
+[data-theme="light"] .file-download { --file-color: var(--file-light-color); }
+@media (max-width: 600px) {
+  .file-download { width: 100%; }
+  .file-download__label { flex: 1; }
+}

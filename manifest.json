@@ -4,6 +4,8 @@
   "serverVersion": "2026.43.3.0",
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
+    "file-type-download-colors",
+    "project-folder-create-edit",
     "ai-generated-download-files",
     "code-file-download",
     "conversation-code-zip-export",
@@ -33,7 +35,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "37BEA3499A1C9FC8D04D66820F5EFC71D38AD62E6ADA742718C03FF8F98A0547"
+      "sha256": "90442A1849F59A31E13CE60E3DECDF8EE69F83754EE1A0EE8258624596689AD1"
     },
     {
       "path": "bin\\lemonade-app.cmd",
