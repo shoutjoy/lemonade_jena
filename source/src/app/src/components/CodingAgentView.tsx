@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelInfo } from '../api';
 import { capabilityFromModelInfo } from '../modelCapabilities';
-import { probeAgentModel, runCodingAgent, type AgentEvent } from '../features/agent/codingAgent';
-import { useProject } from '../features/chatHistory/projectWorkspace';
+import { probeAgentModel, runCodingAgent, type AgentEvent, type AgentMode } from '../features/agent/codingAgent';
+import { activeProjectFile, listProjectFiles, PROJECT_FILES_CHANGED, useProject } from '../features/chatHistory/projectWorkspace';
+import { IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, parseCodeSelection, replaceCodeSelection, selectionText, type CodeSelection } from '../features/chatHistory/codeSelection';
+import { AGENT_FILE_TARGET, REQUEST_AGENT_FILE, openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
+import { validateFiles, saveDownload } from '../features/chatHistory/generatedFiles';
+import { copyTextToClipboard } from '../clipboard';
 import ProjectWorkspace from './ProjectWorkspace';
 import { Icon } from './Icon';
 import './CodingAgentView.css';
@@ -19,12 +23,71 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [probe, setProbe] = useState('아직 검사하지 않았습니다. 실행 전 실제 도구 호출을 검사합니다.');
   const [pending, setPending] = useState<PendingCommand | null>(null);
+  const [targetFile, setTargetFile] = useState('');
+  const [fileDraft, setFileDraft] = useState('');
+  const [files, setFiles] = useState<string[]>([]);
+  const [selection, setSelection] = useState<CodeSelection>();
+  const [selectionPreview, setSelectionPreview] = useState('');
+  const [mode, setMode] = useState<AgentMode>('edit');
+  const [allowCommands, setAllowCommands] = useState(true);
+  const [notice, setNotice] = useState('');
+  const [runInfo, setRunInfo] = useState<{ model: string; scope: string; task: string }>();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const settingsRef = useRef<HTMLDetailsElement>(null);
+  const resultsRef = useRef<HTMLDetailsElement>(null);
   const controller = useRef<AbortController | null>(null);
   const approval = useRef<PendingCommand | null>(null);
   const mounted = useRef(true);
   const candidates = useMemo(() => serverModels.filter(item => capabilityFromModelInfo(item) === 'chat' && (item.downloaded === true || item.id === currentModel || item.id === model)), [serverModels, currentModel, model]);
   const choices = [...new Set([model, currentModel || '', ...candidates.map(item => item.id)].filter(Boolean))];
   const changes = events.filter(event => event.kind === 'change');
+  const canRun = native && !busy && Boolean(model && (project || selection) && task.trim());
+
+  useEffect(() => {
+    setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('');
+    let active = true;
+    const refresh = () => {
+      if (!project) { setFiles([]); return; }
+      void listProjectFiles(project).then(result => {
+        if (active) { setFiles(result.files); if (result.truncated) setNotice('파일 목록 일부만 표시합니다. 상대 경로를 직접 입력해 지정할 수도 있습니다.'); }
+      }).catch(error => { if (active) setNotice(String(error)); });
+    };
+    refresh();
+    window.addEventListener(PROJECT_FILES_CHANGED, refresh);
+    return () => { active = false; window.removeEventListener(PROJECT_FILES_CHANGED, refresh); };
+  }, [project?.id]);
+
+  useEffect(() => {
+    let active = true;
+    setSelectionPreview('');
+    if (selection) void selectionText(selection).then(text => { if (active) setSelectionPreview(text); }).catch(error => { if (active) setNotice(String(error)); });
+    return () => { active = false; };
+  }, [selection]);
+
+  const designate = (name: string) => {
+    try {
+      const normalized = validateFiles([{ name: name.trim(), content: '' }])[0].name;
+      setTargetFile(normalized); setFileDraft(normalized); setSelection(undefined); setNotice('지정 파일만 읽고 수정합니다. 명령 실행은 제외됩니다.');
+      inputRef.current?.focus();
+    } catch (error) { setNotice(String(error)); }
+  };
+  useEffect(() => {
+    const receive = (event: Event) => {
+      if (!isVisible || busy) return;
+      const value = parseCodeSelection((event as CustomEvent).detail);
+      if (!value) return;
+      setSelection(value); setTargetFile(''); setFileDraft(''); setNotice('원문 선택 영역만 편집합니다. 완료 후 Ctrl+S로 저장하세요.');
+      requestAnimationFrame(() => inputRef.current?.focus());
+    };
+    const receiveFile = (event: Event) => {
+      if (!isVisible || busy) return;
+      const value = (event as CustomEvent<{ name: string; projectId: string }>).detail;
+      if (value?.projectId === project?.id && typeof value.name === 'string') designate(value.name);
+    };
+    window.addEventListener(IMPORT_AGENT_SELECTION, receive);
+    window.addEventListener(AGENT_FILE_TARGET, receiveFile);
+    return () => { window.removeEventListener(IMPORT_AGENT_SELECTION, receive); window.removeEventListener(AGENT_FILE_TARGET, receiveFile); };
+  }, [isVisible, busy, project?.id]);
 
   useEffect(() => {
     if (!model && currentModel && !busy) setModel(currentModel);
@@ -42,7 +105,10 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   }, [onBusyChange]);
 
   const append = (event: AgentEvent) => {
-    if (mounted.current) setEvents(previous => [...previous, event]);
+    if (mounted.current) {
+      setEvents(previous => [...previous, event]);
+      if (event.selection) setSelection(event.selection);
+    }
   };
   const stop = () => {
     controller.current?.abort();
@@ -51,25 +117,36 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     setPending(null);
   };
   useEffect(() => { if (!isVisible) stop(); }, [isVisible]);
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (isVisible && busy && event.key === 'Escape') { event.preventDefault(); stop(); }
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [isVisible, busy]);
   const decide = (approved: boolean) => {
     approval.current?.resolve(approved);
     approval.current = null;
     setPending(null);
   };
   const start = async (checkOnly: boolean) => {
-    if (controller.current || !model || !native || (!checkOnly && (!project || !task.trim()))) return;
+    if (controller.current || !model || !native || (!checkOnly && (!(project || selection) || !task.trim()))) return;
     const active = new AbortController();
     controller.current = active;
     setBusy(true);
     onBusyChange(true);
-    if (!checkOnly) setEvents([]);
+    if (!checkOnly) {
+      setEvents([]);
+      setRunInfo({ model, task, scope: selection ? `${selection.name} ${selection.startLine}~${selection.endLine}줄` : targetFile || project?.path || '' });
+      if (resultsRef.current) resultsRef.current.open = true;
+    }
     try {
       if (checkOnly) {
         setProbe('실제 모델의 구조화된 도구 호출과 결과 처리를 검사하고 있습니다…');
         const detail = await probeAgentModel(model, active.signal);
         if (!active.signal.aborted) setProbe(detail);
-      } else if (project) {
-        await runCodingAgent({ model, project, task: task.trim(), signal: active.signal, onEvent: append,
+      } else {
+        await runCodingAgent({ model, project, task: task.trim(), targetFile: targetFile || undefined, selection, mode, allowCommands, signal: active.signal, onEvent: append,
           approveCommand: command => new Promise<boolean>(resolve => {
             if (active.signal.aborted || !mounted.current) { resolve(false); return; }
             const item = { command, resolve };
@@ -91,14 +168,45 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     }
   };
 
+  const undo = async (event: AgentEvent) => {
+    if (!event.undoSelection || busy) return;
+    try {
+      await replaceCodeSelection(event.undoSelection, '', { action: 'undo' });
+      setSelection(event.undoSelection);
+      append({ kind: 'status', text: '선택 영역 편집을 되돌렸습니다. 디스크 저장은 Ctrl+S를 사용하세요.' });
+    } catch (error) { setNotice(String(error)); }
+  };
+  const quickTask = (text: string) => { setTask(current => current.trim() ? `${current.trim()}\n${text}` : text); inputRef.current?.focus(); };
+  const exportLog = () => {
+    const text = `# 코딩 에이전트 작업 기록\n\n모델: ${runInfo?.model || model}\n\n범위: ${runInfo?.scope || ''}\n\n## 작업 지시\n\n${runInfo?.task || task}\n\n${events.map(event => `## ${event.kind}${event.name ? ` · ${event.name}` : ''}\n\n${event.text}\n${event.kind === 'change' ? `\n변경 전:\n\n${event.before ?? ''}\n\n변경 후:\n\n${event.after ?? ''}\n` : ''}`).join('\n')}`;
+    void saveDownload('coding-agent-log.md', new TextEncoder().encode(text)).then(setNotice).catch(error => setNotice(String(error)));
+  };
+
   return <section className="coding-agent" aria-labelledby="coding-agent-title">
+    <div className="coding-agent__scroll">
     <header className="coding-agent__header">
       <span className="coding-agent__eyebrow"><Icon name="code" size={18} /> VIBE CODING</span>
       <h1 id="coding-agent-title">코딩 에이전트</h1>
       <p>만들고 싶은 기능을 적으세요. 에이전트가 프로젝트를 읽고 파일을 수정하며, 실행 결과를 확인해 다음 작업을 이어갑니다.</p>
     </header>
     {!native && <p role="alert" className="coding-agent__notice">로컬 파일 수정과 명령 실행은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.</p>}
+    <details ref={settingsRef} className="coding-agent__settings"><summary>프로젝트 · 편집 대상 · 모델 설정</summary>
     <ProjectWorkspace disabled={busy} />
+    <section className="coding-agent__scope" aria-labelledby="coding-agent-scope-title">
+      <h2 id="coding-agent-scope-title">편집 대상</h2>
+      <div className="coding-agent__file-picker">
+        <label htmlFor="coding-agent-file">편집할 파일 경로</label>
+        <input id="coding-agent-file" list="coding-agent-file-list" placeholder="예: src/main.py" value={fileDraft} disabled={busy || !project} onChange={event => setFileDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (project && fileDraft.trim()) designate(fileDraft); } }} />
+        <datalist id="coding-agent-file-list">{files.map(name => <option value={name} key={name} />)}</datalist>
+        <button type="button" className="btn btn--ghost" disabled={busy || !project || !fileDraft.trim()} onClick={() => designate(fileDraft)}>파일 지정</button>
+      </div>
+      <div className="coding-agent__options">
+        <label htmlFor="coding-agent-mode">작업 방식</label>
+        <select id="coding-agent-mode" value={mode} disabled={busy} onChange={event => setMode(event.target.value as AgentMode)}><option value="edit">구현·수정</option><option value="review">코드 검토 (읽기 전용)</option><option value="plan">계획 수립 (읽기 전용)</option></select>
+        <label><input type="checkbox" checked={allowCommands} disabled={busy || mode !== 'edit' || Boolean(targetFile || selection)} onChange={event => setAllowCommands(event.target.checked)} /> 승인 후 명령 실행</label>
+      </div>
+      <small>{mode !== 'edit' ? '읽기 전용: 파일 수정과 명령 실행 도구를 제공하지 않습니다.' : targetFile || selection ? '지정 범위 밖의 파일 수정과 셸 명령은 허용하지 않습니다.' : '파일을 지정하거나 Ctrl+L로 원문 영역을 가져와 작업 범위를 좁힐 수 있습니다.'}</small>
+    </section>
     <div className="coding-agent__model">
       <label htmlFor="coding-agent-model">작업 모델</label>
       <select id="coding-agent-model" value={model} disabled={busy} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
@@ -109,15 +217,59 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <p role="status">{probe}</p>
       <small>도구 호출 검사는 실행 호환성을 확인합니다. 코드 품질과 복잡한 작업 수행 능력까지 보장하지는 않습니다.</small>
     </div>
+    </details>
+    <details ref={resultsRef} className="coding-agent__results"><summary>작업 결과 · 기록 {events.length}개 · 변경 {changes.length}개</summary>
+    <section className="coding-agent__timeline" aria-labelledby="coding-agent-timeline-title">
+      <h2 id="coding-agent-timeline-title">작업 기록</h2>
+      <div className="coding-agent__actions">
+        <button type="button" className="btn btn--ghost" disabled={busy || !events.some(event => event.kind === 'message')} onClick={() => { const answer = events.filter(event => event.kind === 'message').at(-1)?.text || ''; void copyTextToClipboard(answer).then(() => setNotice('마지막 답변을 복사했습니다.')).catch(error => setNotice(String(error))); }}>답변 복사</button>
+        <button type="button" className="btn btn--ghost" disabled={busy || !events.length} onClick={exportLog}>작업 기록 내보내기</button>
+        <button type="button" className="btn btn--ghost" disabled={busy || !events.length} onClick={() => setEvents([])}>기록 비우기</button>
+      </div>
+      {events.length === 0 && <p className="coding-agent__empty">모델 검사, 파일 탐색, 수정, 실행 결과가 여기에 표시됩니다.</p>}
+      <ol aria-live="polite" aria-relevant="additions">
+        {events.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details><summary>{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><pre>{event.text}</pre></details></li>)}
+      </ol>
+    </section>
+    {changes.length > 0 && <section className="coding-agent__changes" aria-labelledby="coding-agent-changes-title"><h2 id="coding-agent-changes-title">파일 변경 확인</h2>
+      {changes.map((event, index) => <details key={index}><summary>{event.name || event.text}</summary>{event.undoSelection && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void undo(event)}>이 선택 편집 되돌리기</button>}<div className="coding-agent__diff"><div><h3>변경 전</h3><pre>{event.before ?? '(새 파일)'}</pre></div><div><h3>변경 후</h3><pre>{event.after ?? ''}</pre></div></div></details>)}
+    </section>}
+    </details>
+    </div>
+    <div className="coding-agent__composer">
+      <div className="coding-agent__actions coding-agent__target-actions">
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
+          if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ block: 'nearest' }); }
+        }}>편집 대상 설정</button>
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace()}>편집기 열기</button>
+        <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => {
+          const name = project && activeProjectFile(project);
+          if (name) window.dispatchEvent(new Event(REQUEST_AGENT_FILE)); else setNotice('프로젝트 파일을 편집기에서 먼저 열어 주세요.');
+        }}>현재 파일 지정</button>
+        <button type="button" className="btn btn--ghost" disabled={busy} onMouseDown={event => event.preventDefault()} onClick={() => window.dispatchEvent(new Event(REQUEST_AGENT_SELECTION))}>선택 가져오기 (Ctrl+L)</button>
+      </div>
+      <div className="coding-agent__target" aria-label="현재 작업 범위">
+        <strong>{selection ? `선택 영역 · ${selection.name} · ${selection.startLine}~${selection.endLine}줄` : targetFile ? `지정 파일 · ${targetFile}` : '프로젝트 전체'} · {mode === 'edit' ? '구현·수정' : mode === 'review' ? '읽기 전용 검토' : '읽기 전용 계획'}</strong>
+        {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('프로젝트 전체 범위로 전환했습니다.'); }}>대상 해제</button>}
+        {targetFile && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ projectFile: targetFile })}>대상 파일 열기</button>}
+      </div>
+      {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><pre>{selectionPreview}</pre><p>선택이 없으면 현재 파일 전체를 가져옵니다. 완료 후 Ctrl+S로 저장하세요.</p></details>}
+      {notice && <p className="coding-agent__notice-text" aria-live="polite">{notice}</p>}
     <form onSubmit={event => { event.preventDefault(); void start(false); }}>
       <label htmlFor="coding-agent-task">작업 지시</label>
-      <textarea id="coding-agent-task" value={task} disabled={busy} onChange={event => setTask(event.target.value)} placeholder="예: 이 프로젝트에 할 일 목록 화면을 만들고, 기존 테스트를 실행해 오류를 고쳐줘." rows={5} />
-      <div className="coding-agent__actions">
-        <button className="btn btn--primary" type="submit" disabled={!native || busy || !model || !project || !task.trim()}><Icon name="play" size={15} /> 작업 실행</button>
-        <button className="btn btn--ghost" type="button" disabled={!busy} onClick={stop}><Icon name="stop" size={15} /> 중지</button>
-        <span>{busy ? '작업 진행 중' : project ? `작업 폴더 · ${project.path}` : '먼저 프로젝트 폴더를 선택하세요.'}</span>
+      <div className="coding-agent__quick" aria-label="빠른 작업 지시">
+        {[['오류 수정', '오류 원인을 찾고 관련 코드를 수정해줘.'], ['리팩터링', '기존 동작을 유지하면서 코드를 읽기 쉽게 리팩터링해줘.'], ['테스트 추가', '현재 동작을 확인하는 테스트를 추가해줘.'], ['주석·문서', '이 코드의 사용법과 필요한 설명을 정리해줘.']].map(([label, text]) => <button key={label} type="button" className="btn btn--ghost" disabled={busy} onClick={() => quickTask(text)}>{label}</button>)}
       </div>
-      <p className="coding-agent__hint">파일 변경은 선택한 폴더에 바로 저장됩니다. 명령은 내용을 확인하고 승인한 뒤 실행됩니다.</p>
+      <textarea id="coding-agent-task" ref={inputRef} value={task} disabled={busy} onChange={event => setTask(event.target.value)} onKeyDown={event => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); if (canRun) void start(false); }
+      }} placeholder="예: 지정한 파일의 오류를 수정해줘. Ctrl+L로 선택한 부분만 수정할 수도 있습니다." rows={3} />
+      <div className="coding-agent__actions">
+        <button className="btn btn--primary" type="submit" disabled={!canRun}><Icon name="play" size={15} /> 작업 실행</button>
+        <button className="btn btn--ghost" type="button" disabled={!busy} onClick={stop}><Icon name="stop" size={15} /> 중지</button>
+        <button className="btn btn--ghost" type="button" disabled={busy || !task} onClick={() => { setTask(''); inputRef.current?.focus(); }}>지시 비우기</button>
+        <span>{busy ? '작업 진행 중' : selection ? `선택 영역 · ${selection.name}` : project ? `작업 폴더 · ${project.path}` : '프로젝트 폴더 또는 편집기 선택 영역을 지정하세요.'}</span>
+      </div>
+      <p className="coding-agent__hint">Ctrl+L 선택 가져오기 · Ctrl+Enter 실행 · Esc 중지 · Ctrl+S 편집기 저장. {selection ? '선택 영역 변경은 편집기에 적용됩니다. 확인 후 저장하세요.' : '프로젝트 파일 변경은 바로 저장됩니다.'}</p>
     </form>
     {pending && <section className="coding-agent__approval" aria-labelledby="coding-agent-approval-title" role="alert">
       <h2 id="coding-agent-approval-title">명령 실행 승인</h2>
@@ -126,15 +278,6 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <p>셸 명령은 현재 사용자 권한으로 실행되며 프로젝트 밖의 파일이나 네트워크에도 접근할 수 있습니다. 내용을 확인한 후 승인하세요.</p>
       <div className="coding-agent__actions"><button type="button" className="btn btn--primary" onClick={() => decide(true)}>이 명령 실행</button><button type="button" className="btn btn--ghost" onClick={() => decide(false)}>거절</button></div>
     </section>}
-    <section className="coding-agent__timeline" aria-labelledby="coding-agent-timeline-title">
-      <h2 id="coding-agent-timeline-title">작업 기록</h2>
-      {events.length === 0 && <p className="coding-agent__empty">모델 검사, 파일 탐색, 수정, 실행 결과가 여기에 표시됩니다.</p>}
-      <ol aria-live="polite" aria-relevant="additions">
-        {events.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><strong>{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'}</strong><pre>{event.text}</pre></li>)}
-      </ol>
-    </section>
-    {changes.length > 0 && <section className="coding-agent__changes" aria-labelledby="coding-agent-changes-title"><h2 id="coding-agent-changes-title">파일 변경 확인</h2>
-      {changes.map((event, index) => <details key={index}><summary>{event.name || event.text}</summary><div className="coding-agent__diff"><div><h3>변경 전</h3><pre>{event.before ?? '(새 파일)'}</pre></div><div><h3>변경 후</h3><pre>{event.after ?? ''}</pre></div></div></details>)}
-    </section>}
+    </div>
   </section>;
 }

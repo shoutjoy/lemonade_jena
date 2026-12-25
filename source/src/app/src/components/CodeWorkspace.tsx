@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js';
 import FilePathMenu, { projectLocation, type FilePathTarget } from './FilePathMenu';
 import ProjectFileTree from './ProjectFileTree';
-import { compressSelection, DOCUMENT_EDIT, IMPORT_CODE_SELECTION, REPLACE_CODE_SELECTION, type CodeSelection, type CodeReplacement, type DocumentEdit } from '../features/chatHistory/codeSelection';
+import { compressSelection, DOCUMENT_EDIT, IMPORT_CODE_SELECTION, IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, REPLACE_CODE_SELECTION, type CodeSelection, type CodeReplacement, type DocumentEdit } from '../features/chatHistory/codeSelection';
 import { validateFiles, saveGeneratedFile, type GeneratedFile } from '../features/chatHistory/generatedFiles';
-import { fileLanguage, htmlPreview, OPEN_CODE_WORKSPACE, PROJECT_FILE_DISCUSSION, type OpenCodeRequest } from '../features/chatHistory/codeWorkspace';
+import { fileLanguage, htmlPreview, OPEN_CODE_WORKSPACE, PROJECT_FILE_DISCUSSION, AGENT_FILE_TARGET, REQUEST_AGENT_FILE, type OpenCodeRequest } from '../features/chatHistory/codeWorkspace';
 import { createProjectDirectory, disconnectProject, PROJECT_FILES_CHANGED, readProjectFile, restoreRememberedProject, saveFilesToProject, selectProject, setActiveProjectFile, setProject, useProject, writeProjectFiles, type Project } from '../features/chatHistory/projectWorkspace';
 import '../styles/hljs-styles.css';
 import './CodeWorkspace.css';
@@ -44,7 +44,7 @@ function FileTree({ paths, directories, onOpen, disabled, active }: { paths: str
   return <><button type="button" className="btn btn--ghost" onClick={() => setExpanded(new Set())}>모든 폴더 접기</button><nav aria-label="프로젝트 탐색기">{render(root)}</nav></>;
 }
 
-export default function CodeWorkspace({ disabled, visible = true }: { disabled: boolean; visible?: boolean }) {
+export default function CodeWorkspace({ disabled, visible = true, assistantTarget = 'chat' }: { disabled: boolean; visible?: boolean; assistantTarget?: 'chat' | 'agent' }) {
   const project = useProject();
   const [pathTarget, setPathTarget] = useState<FilePathTarget | null>(null);
   const closePathMenu = React.useCallback(() => setPathTarget(null), []);
@@ -191,6 +191,17 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
       if (result === '파일을 저장했습니다.') setTabs(current => current.map(file => file.id === tab.id ? { ...file, original: tab.content } : file));
     }
   };
+  const designateFile = async () => {
+    if (!tab || !canWriteProject || !project) throw new Error('프로젝트 파일을 편집기에서 먼저 열어 주세요.');
+    if (dirty(tab)) await save();
+    window.dispatchEvent(new CustomEvent(assistantTarget === 'agent' ? AGENT_FILE_TARGET : PROJECT_FILE_DISCUSSION, { detail: { name: tab.name, projectId: project.id } }));
+    setStatus(`에이전트 수정 파일로 지정했습니다. 오른쪽 ${assistantTarget === 'agent' ? 'Agent' : '채팅'}에 요청하면 이 파일에 저장합니다.`);
+  };
+  useEffect(() => {
+    const request = () => { if (visible && assistantTarget === 'agent' && !locked) void run(designateFile); };
+    window.addEventListener(REQUEST_AGENT_FILE, request);
+    return () => window.removeEventListener(REQUEST_AGENT_FILE, request);
+  }, [visible, assistantTarget, locked, tab, project]);
   const closeTab = (file: FileTab) => {
     if (streams.current.size) { setStatus('실시간 입력을 중지한 후 탭을 닫아 주세요.'); return; }
     if (dirty(file) && !window.confirm(`${file.name}의 저장하지 않은 편집을 버릴까요?`)) return;
@@ -214,9 +225,19 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
     // Targets expire with their editor tab; saved conversations cannot overwrite a newly opened file.
     if (selectionTargets.current.size >= 100) selectionTargets.current.delete(selectionTargets.current.keys().next().value!);
     selectionTargets.current.set(selection.id, { tabId: tab.id, content: tab.content, start, end });
-    window.dispatchEvent(new CustomEvent(IMPORT_CODE_SELECTION, { detail: selection }));
-    setStatus(`${tab.name} ${selection.startLine}~${selection.endLine}줄을 압축 첨부했습니다. 오른쪽 채팅에 수정 요청을 입력하세요.`);
+    window.dispatchEvent(new CustomEvent(assistantTarget === 'agent' ? IMPORT_AGENT_SELECTION : IMPORT_CODE_SELECTION, { detail: selection }));
+    setStatus(`${tab.name} ${selection.startLine}~${selection.endLine}줄을 압축 첨부했습니다. 오른쪽 ${assistantTarget === 'agent' ? 'Agent' : '채팅'}에 수정 요청을 입력하세요.`);
   };
+  useEffect(() => {
+    const request = () => {
+      if (!visible || assistantTarget !== 'agent' || locked) return;
+      setOpen(true); setEditorOpen(true);
+      if (!tab) { setStatus('파일을 먼저 열고 수정할 영역을 선택하세요.'); return; }
+      void run(importSelection);
+    };
+    window.addEventListener(REQUEST_AGENT_SELECTION, request);
+    return () => window.removeEventListener(REQUEST_AGENT_SELECTION, request);
+  }, [visible, assistantTarget, locked, tab, mode]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (!open || !visible || event.altKey || !(event.ctrlKey || event.metaKey) || !(event.code === 'KeyL' || event.key.toLowerCase() === 'l')) return;
@@ -225,7 +246,7 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
     };
     window.addEventListener('keydown', shortcut, true);
     return () => window.removeEventListener('keydown', shortcut, true);
-  }, [open, visible, locked, streamingTab, tab, mode]);
+  }, [open, visible, locked, streamingTab, tab, mode, assistantTarget]);
   useEffect(() => {
     const replace = (event: Event) => {
       const { selection, content, complete, agent, action, nextSelection, undoId } = (event as CustomEvent<CodeReplacement>).detail;
@@ -403,11 +424,7 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
             {isHtml && <button type="button" className="btn btn--ghost" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>HTML 미리보기</button>}
             <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(save)}>{canWriteProject ? '파일 저장' : '다운로드로 저장'} (Ctrl+S)</button>
             <button type="button" className="btn btn--ghost" disabled={locked || mode === 'preview'} title="선택 영역을 압축 첨부합니다. 선택이 없으면 현재 파일을 가져옵니다. 최대 12,000자." onMouseDown={event => event.preventDefault()} onClick={() => void run(importSelection)}>선택 가져오기 (Ctrl+L)</button>
-            {canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked} title="현재 내용을 저장하고 AI가 직접 수정할 파일로 지정합니다" onClick={() => void run(async () => {
-              if (dirty(tab)) await save();
-              window.dispatchEvent(new CustomEvent(PROJECT_FILE_DISCUSSION, { detail: { name: tab.name, projectId: project!.id } }));
-              setStatus('에이전트 수정 파일로 지정했습니다. 오른쪽 채팅에 요청하면 이 파일에 저장합니다.');
-            })}>에이전트 파일 지정</button>}
+            {canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked} title="현재 내용을 저장하고 AI가 직접 수정할 파일로 지정합니다" onClick={() => void run(designateFile)}>에이전트 파일 지정</button>}
             {native && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setStatus(await saveFilesToProject([tab])); })}>프로젝트 폴더에 저장</button>}
             {tab.source === 'project' && canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => {
               if (dirty(tab) && !window.confirm('저장하지 않은 편집을 버리고 디스크에서 다시 읽을까요?')) return;

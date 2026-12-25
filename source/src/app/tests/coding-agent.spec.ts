@@ -13,10 +13,10 @@ async function mockModel(page: Page) {
   ] } }));
 }
 
-async function nativeProject(page: Page) {
-  await page.addInitScript(() => {
+async function nativeProject(page: Page, initialFiles: Record<string, string> = {}) {
+  await page.addInitScript((initialFiles) => {
     const host = window as unknown as Record<string, any>;
-    const files: Record<string, string> = {};
+    const files: Record<string, string> = { ...initialFiles };
     host.__agentExecutedCommands = [];
     host.__agentWrittenFiles = files;
     host.__TAURI_INTERNALS__ = {
@@ -42,7 +42,7 @@ async function nativeProject(page: Page) {
     };
     localStorage.setItem('lemonade:mcp_enabled', 'false');
     localStorage.setItem('lemonade_theme', 'light');
-  });
+  }, initialFiles);
 }
 
 test('Agent navigation explains browser limitation and requires a native project', async ({ page }) => {
@@ -53,6 +53,121 @@ test('Agent navigation explains browser limitation and requires a native project
   await expect(page.getByRole('heading', { name: '코딩 에이전트', exact: true })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Lemonade 데스크톱 앱');
   await expect(page.getByRole('button', { name: '작업 실행', exact: true })).toBeDisabled();
+});
+
+test('Agent restricts the designated file and provides read-only review and quick tasks', async ({ page }) => {
+  await nativeProject(page, { 'app.js': 'old', 'other.js': 'keep' });
+  await mockModel(page);
+  const toolNames: string[][] = [];
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const toolResult = body.messages.filter((message: any) => message.role === 'tool');
+    const call = (name: string, args: unknown) => ({ id: 'target-call', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const probe = body.tools.some((tool: any) => tool.function.name === 'agent_capability_check');
+    let message: any;
+    if (probe) message = toolResult.length ? { role: 'assistant', content: JSON.parse(toolResult[0].content).receipt }
+      : { role: 'assistant', content: '', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] };
+    else {
+      const names = body.tools.map((tool: any) => tool.function.name);
+      toolNames.push(names);
+      const review = !names.includes('edit_project_file');
+      if (!toolResult.length) message = { role: 'assistant', content: '', tool_calls: [call('read_project_file', { name: 'app.js' })] };
+      else if (!review && toolResult.length === 1) message = { role: 'assistant', content: '', tool_calls: [call('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'new' })] };
+      else message = { role: 'assistant', content: review ? '읽기 전용 검토 완료' : '지정 파일 수정 완료' };
+    }
+    await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
+  await agent.locator('.coding-agent__settings > summary').click();
+  await agent.locator('.coding-agent__results > summary').click();
+  const composer = await agent.locator('.coding-agent__composer').boundingBox();
+  const panel = await agent.boundingBox();
+  expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
+  await page.getByLabel('작업 모델', { exact: true }).selectOption(model);
+  await page.getByLabel('편집할 파일 경로', { exact: true }).fill('app.js');
+  await agent.getByRole('button', { name: '파일 지정', exact: true }).click();
+  await expect(page.getByLabel('현재 작업 범위')).toContainText('지정 파일 · app.js');
+  await expect(agent.getByLabel('승인 후 명령 실행')).toBeDisabled();
+  await agent.getByRole('button', { name: '오류 수정', exact: true }).click();
+  await page.getByLabel('작업 지시', { exact: true }).press('Control+Enter');
+  await expect(agent.locator('.coding-agent__timeline')).toContainText('지정 파일 수정 완료');
+  expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({ 'app.js': 'new', 'other.js': 'keep' });
+  expect(toolNames.every(names => !names.includes('run_project_command') && !names.includes('list_project_files'))).toBe(true);
+  await page.getByLabel('작업 방식', { exact: true }).selectOption('review');
+  await page.getByLabel('작업 지시', { exact: true }).fill('검토해줘');
+  await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
+  await expect(agent.locator('.coding-agent__timeline')).toContainText('읽기 전용 검토 완료');
+  expect(toolNames.at(-1)).toEqual(['read_project_file']);
+  await agent.getByRole('button', { name: '대상 해제', exact: true }).click();
+  await expect(page.getByLabel('현재 작업 범위')).toContainText('프로젝트 전체');
+});
+
+test('editor Ctrl+L routes to Agent, changes only selection, supports undo and Ctrl+S', async ({ page }, testInfo) => {
+  const original = 'before\nold\nafter\n';
+  await nativeProject(page, { 'app.js': original });
+  await mockModel(page);
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((message: any) => message.role === 'tool');
+    const probe = body.tools.some((tool: any) => tool.function.name === 'agent_capability_check');
+    const call = (name: string, args: unknown) => ({ id: 'selection-call', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const message = probe ? (results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', content: '', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] })
+      : results.length ? { role: 'assistant', content: '선택 편집 완료. Ctrl+S로 저장하세요.' }
+        : { role: 'assistant', content: '', tool_calls: [call('replace_selected_text', { replacement: 'new' })] };
+    await route.fulfill({ json: { choices: [{ message, finish_reason: 'tool_calls' in message ? 'tool_calls' : 'stop' }] } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
+  await agent.locator('.coding-agent__settings > summary').click();
+  await agent.locator('.coding-agent__results > summary').click();
+  const composer = await agent.locator('.coding-agent__composer').boundingBox();
+  const panel = await agent.boundingBox();
+  expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
+  await page.getByLabel('작업 모델', { exact: true }).selectOption(model);
+  await expect(agent.locator('.project-workspace summary')).toContainText('Agent Test Project');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:open-code-workspace', { detail: { projectFile: 'app.js' } })));
+  const editor = page.getByLabel('코드 파일 내용', { exact: true });
+  await expect(editor).toHaveValue(original);
+  await editor.focus();
+  await editor.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(7, 10));
+  await editor.press('Control+l');
+  await expect(page.getByLabel('현재 작업 범위')).toContainText('선택 영역 · app.js · 2~2줄');
+  await expect(page).toHaveURL(/#\/agent$/);
+  await expect(page.getByLabel('작업 지시', { exact: true })).toBeFocused();
+  await page.getByLabel('작업 지시', { exact: true }).fill('선택한 old를 new로 수정해줘');
+  await page.getByLabel('작업 지시', { exact: true }).press('Control+Enter');
+  await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
+  await expect(editor).toHaveValue('before\nnew\nafter\n');
+  expect(await page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe(original);
+  await agent.locator('.coding-agent__changes summary').click();
+  await agent.getByRole('button', { name: '이 선택 편집 되돌리기', exact: true }).click();
+  await expect(editor).toHaveValue(original);
+  await page.getByLabel('작업 지시', { exact: true }).press('Control+Enter');
+  await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
+  await expect(editor).toHaveValue('before\nnew\nafter\n');
+  await editor.press('Control+s');
+  await expect.poll(() => page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe('before\nnew\nafter\n');
+  await agent.getByRole('button', { name: '대상 해제', exact: true }).click();
+  await editor.fill('before\nlatest\nafter\n');
+  await agent.getByRole('button', { name: '현재 파일 지정', exact: true }).click();
+  await expect(page.getByLabel('현재 작업 범위')).toContainText('지정 파일 · app.js');
+  expect(await page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe('before\nlatest\nafter\n');
+  await page.locator('#code-workspace-panel').getByRole('button', { name: '코드 보기', exact: true }).click();
+  await page.locator('.code-workspace__source').focus();
+  await page.locator('.code-workspace__source code').evaluate(element => {
+    const range = document.createRange(); range.selectNodeContents(element);
+    const selected = window.getSelection()!; selected.removeAllRanges(); selected.addRange(range);
+  });
+  await page.keyboard.press('Control+l');
+  await expect(page.getByLabel('현재 작업 범위')).toContainText('선택 영역 · app.js · 1~3줄');
+  await agent.locator('.coding-agent__selection summary').click();
+  await expect(agent.locator('.coding-agent__selection pre')).toContainText('latest');
+  await agent.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('agent-selection-controls.png'), fullPage: true });
 });
 
 test('native Agent probes tools, changes real project through host, approves commands, and stops pending approval', async ({ page }, testInfo) => {
@@ -84,6 +199,12 @@ test('native Agent probes tools, changes real project through host, approves com
 
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
+  await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
+  await agent.locator('.coding-agent__settings > summary').click();
+  await agent.locator('.coding-agent__results > summary').click();
+  const composer = await agent.locator('.coding-agent__composer').boundingBox();
+  const panel = await agent.boundingBox();
+  expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
   await expect(agent.getByRole('heading', { name: '코딩 에이전트', exact: true })).toBeVisible();
   await page.getByLabel('작업 모델', { exact: true }).selectOption(model);
   await agent.getByRole('button', { name: '모델 도구 호출 검사', exact: true }).click();

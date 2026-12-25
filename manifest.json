@@ -5,6 +5,12 @@
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
     "coding-agent-workspace",
+    "agent-file-scope",
+    "agent-ctrl-l-selection-edit",
+    "agent-selection-undo",
+    "agent-readonly-review-plan",
+    "agent-task-shortcuts",
+    "agent-log-export",
     "agent-model-roundtrip-probe",
     "approved-project-shell-tests",
     "agent-command-cancellation",
@@ -59,7 +65,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "A5CC05FB249BD70E60522DCB12E36726F82C7075A4E314FFF8F334B02C941719"
+      "sha256": "FBA33F6FBCF66026EF0427D83980348AF8322EC4C0D736C86256A540948D5185"
     },
     {
       "path": "bin\\lemonade-app.cmd",

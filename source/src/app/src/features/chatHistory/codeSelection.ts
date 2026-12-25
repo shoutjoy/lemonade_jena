@@ -1,4 +1,6 @@
 export const IMPORT_CODE_SELECTION = 'lemonade:import-code-selection';
+export const IMPORT_AGENT_SELECTION = 'lemonade:import-agent-selection';
+export const REQUEST_AGENT_SELECTION = 'lemonade:request-agent-selection';
 export const REPLACE_CODE_SELECTION = 'lemonade:replace-code-selection';
 export interface CodeSelection {
   id: string;

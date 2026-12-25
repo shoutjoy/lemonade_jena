@@ -36,6 +36,20 @@ const runtime = { buildFileRuntime() { return {
   tools: names.map(name => ({ type: 'function', function: { name } })),
   async execute(call) { return { content: JSON.stringify(await project.listProjectFiles()) }; },
 }; } };
+let editorText = 'selected original';
+const selectionApi = {
+  async selectionText(selection) { return selection.text; },
+  async compressSelection(text) { return { text }; },
+  async codeSelectionPrompt(selection) { return '\nSelected source: ' + selection.text; },
+  async replaceCodeSelection(selection, content, options = {}) {
+    assert.equal(editorText, selection.text, 'stale editor selections must be rejected');
+    if (options.action !== 'check') editorText = content;
+  },
+};
+const selectionModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/tools/selectionAgent.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: selectionModule.exports, module: selectionModule, crypto: webcrypto, require: () => selectionApi });
 const moduleObject = { exports: {} };
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
   module: moduleObject, exports: moduleObject.exports, crypto: webcrypto, DOMException,
@@ -44,6 +58,9 @@ vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.Mo
     if (name === '../../api') return { api };
     if (name.endsWith('/projectWorkspace')) return project;
     if (name.endsWith('/fileTools')) return runtime;
+    if (name.endsWith('/selectionAgent')) return selectionModule.exports;
+    if (name.endsWith('/codeSelection')) return selectionApi;
+    if (name.endsWith('/generatedFiles')) return { validateFiles: files => files };
     if (name === '@tauri-apps/api/core') return host;
     throw Error(name);
   },
@@ -94,6 +111,53 @@ function options(controller = new AbortController()) { return { model: 'local', 
   pendingOptions.approveCommand = async () => { pendingAbort.abort(); return true; };
   await assert.rejects(runCodingAgent(pendingOptions), { name: 'AbortError' });
   assert.equal(commands.length, 0, 'stop while approving must not launch a command');
+
+  reset([
+    assistant([tool('read_project_file', { name: 'other.js' })]),
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('write_project_files', { files: [{ name: 'other.js', content: 'bad', expectedContent: null }] })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'scoped' })]),
+    assistant(null, 'saved target only'),
+  ]);
+  await runCodingAgent({ ...options(), targetFile: 'app.js' });
+  assert.equal(files.get('app.js'), 'scoped');
+  assert.equal(files.has('other.js'), false);
+  assert.ok(events.some(event => event.kind === 'error' && event.text.includes('지정한 파일만')));
+
+  for (const mode of ['review', 'plan']) {
+    reset([
+      assistant([tool('read_project_file', { name: 'app.js' })]),
+      assistant([tool('write_project_files', { files: [{ name: 'app.js', content: 'bad', expectedContent: 'old' }] })]),
+      assistant([tool('run_project_command', { command: 'node test.cjs' })]),
+      assistant(null, 'analysis only'),
+    ]);
+    approved = true;
+    await runCodingAgent({ ...options(), mode });
+    assert.equal(files.get('app.js'), 'old');
+    assert.equal(commands.length, 0, `${mode} must not execute shell commands`);
+  }
+
+  reset([assistant([tool('run_project_command', { command: 'node test.cjs' })]), assistant(null, 'not run')]);
+  approved = true;
+  await runCodingAgent({ ...options(), allowCommands: false });
+  assert.equal(commands.length, 0);
+
+  reset([assistant([tool('replace_selected_text', { replacement: 'edited selection' })]), assistant(null, 'review and save')]);
+  editorText = 'selected original';
+  const selection = { id: 'selection-1', name: 'local.txt', startLine: 2, endLine: 2, text: editorText };
+  await runCodingAgent({ ...options(), project: null, selection });
+  assert.equal(editorText, 'edited selection');
+  assert.equal(files.get('app.js'), 'old', 'selection edits must not save unrelated disk files');
+  assert.equal(events.find(event => event.kind === 'change').undoSelection.id, 'selection-1');
+
+  reset([]);
+  await assert.rejects(runCodingAgent({ ...options(), selection }), /stale editor selections/);
+  assert.equal(requests.length, 0, 'expired selections must fail before inference');
+
+  reset([assistant(null, 'selection review')]);
+  editorText = 'selected original';
+  await runCodingAgent({ ...options(), project: null, selection, mode: 'review' });
+  assert.equal(editorText, 'selected original');
 
   reset([assistant(null, 'I changed it')]);
   await assert.rejects(runCodingAgent(options()), /실제 파일 작업은 수행되지/);
