@@ -64,6 +64,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const inputRef = useRef<HTMLInputElement>(null);
   const numbersRef = useRef<HTMLPreElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const highlightRef = useRef<HTMLPreElement>(null);
   const sourceRef = useRef<HTMLElement>(null);
   const selectionTargets = useRef(new Map<string, SelectionTarget>());
   const selectionUndo = useRef(new Map<string, { target: SelectionTarget; after: string; nextId: string }>());
@@ -364,6 +365,17 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const lineCount = tab?.content.split('\n').length || 1;
   const numbers = Array.from({ length: Math.min(lineCount, 20000) }, (_, index) => index + 1).join('\n');
 
+  const syncEditorScroll = () => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (numbersRef.current) numbersRef.current.scrollTop = editor.scrollTop;
+    if (highlightRef.current) {
+      highlightRef.current.scrollTop = editor.scrollTop;
+      highlightRef.current.scrollLeft = editor.scrollLeft;
+    }
+  };
+  useEffect(() => { if (mode === 'edit') syncEditorScroll(); }, [mode, tab?.id, tab?.content]);
+
   useEffect(() => { setPathTarget(null); }, [open, visible, project]);
   return <section onContextMenu={event => {
     const element = (event.target as HTMLElement).closest<HTMLElement>('[data-copy-path]');
@@ -437,7 +449,9 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             <iframe key={preview} title={`${tab.name} HTML 미리보기`} sandbox="" srcDoc={preview} />
           </div> : <div className="code-workspace__code-area">
             <pre className="code-workspace__numbers" aria-hidden="true" ref={numbersRef}>{numbers}</pre>
-            {mode === 'edit' ? <textarea aria-label="코드 파일 내용" className="code-workspace__textarea" wrap="off" spellCheck={false} ref={editorRef} disabled={locked} value={tab.content} onSelect={rememberPosition} onBlur={rememberPosition} onScroll={event => { if (numbersRef.current) numbersRef.current.scrollTop = event.currentTarget.scrollTop; }} onChange={event => {
+            {mode === 'edit' ? <div className="code-workspace__edit-layer">
+              <pre aria-hidden="true" ref={highlightRef} className="code-workspace__source code-workspace__highlight"><code className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted + '\n' }} /></pre>
+              <textarea aria-label="코드 파일 내용" className="code-workspace__textarea" wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" ref={editorRef} disabled={locked} value={tab.content} onSelect={rememberPosition} onBlur={rememberPosition} onScroll={syncEditorScroll} onChange={event => {
               const content = event.target.value;
               positions.current.set(tab.id, { content, start: event.target.selectionStart, end: event.target.selectionEnd });
               setTabs(current => current.map(file => file.id === tab.id ? { ...file, content } : file));
@@ -447,7 +461,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
               const content = tab.content.slice(0, start) + '  ' + tab.content.slice(end);
               setTabs(current => current.map(file => file.id === tab.id ? { ...file, content } : file));
               requestAnimationFrame(() => { target.selectionStart = target.selectionEnd = start + 2; });
-            }} /> : <pre className="code-workspace__source" tabIndex={0} onMouseUp={event => event.currentTarget.focus({ preventScroll: true })} onScroll={event => { if (numbersRef.current) numbersRef.current.scrollTop = event.currentTarget.scrollTop; }}><code ref={sourceRef} className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted }} /></pre>}
+            }} /></div> : <pre className="code-workspace__source" tabIndex={0} onMouseUp={event => event.currentTarget.focus({ preventScroll: true })} onScroll={event => { if (numbersRef.current) numbersRef.current.scrollTop = event.currentTarget.scrollTop; }}><code ref={sourceRef} className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted }} /></pre>}
           </div>}
           <footer><span>{language.label} · UTF-8 · {lineCount} 줄 · {new TextEncoder().encode(tab.content).length.toLocaleString()} bytes</span><span>{dirty(tab) ? '저장하지 않은 변경' : '열린 내용'} · {canWriteProject ? '프로젝트 파일' : '다운로드로 저장 가능'}</span></footer>
         </> : <div className="code-workspace__empty"><h3>파일을 열어 내용을 확인하세요</h3><p>왼쪽 탐색기 또는 내 파일 열기로 Python, JavaScript, HTML, CSS, 텍스트, 배치 파일 등을 열 수 있습니다.</p><p>생성된 답변의 파일 열기 버튼에서도 이 작업실을 사용할 수 있습니다.</p></div>}

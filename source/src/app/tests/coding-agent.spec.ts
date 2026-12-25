@@ -94,12 +94,12 @@ test('Agent restricts the designated file and provides read-only review and quic
   await expect(page.getByLabel('현재 작업 범위')).toContainText('지정 파일 · app.js');
   await expect(agent.getByLabel('승인 후 명령 실행')).toBeDisabled();
   await agent.getByRole('button', { name: '오류 수정', exact: true }).click();
-  await page.getByLabel('작업 지시', { exact: true }).press('Control+Enter');
+  await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
   await expect(agent.locator('.coding-agent__timeline')).toContainText('지정 파일 수정 완료');
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({ 'app.js': 'new', 'other.js': 'keep' });
   expect(toolNames.every(names => !names.includes('run_project_command') && !names.includes('list_project_files'))).toBe(true);
   await page.getByLabel('작업 방식', { exact: true }).selectOption('review');
-  await page.getByLabel('작업 지시', { exact: true }).fill('검토해줘');
+  await page.getByLabel('작업 명령', { exact: true }).fill('검토해줘');
   await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
   await expect(agent.locator('.coding-agent__timeline')).toContainText('읽기 전용 검토 완료');
   expect(toolNames.at(-1)).toEqual(['read_project_file']);
@@ -142,16 +142,16 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   await editor.press('Control+l');
   await expect(page.getByLabel('현재 작업 범위')).toContainText('선택 영역 · app.js · 2~2줄');
   await expect(page).toHaveURL(/#\/agent$/);
-  await expect(page.getByLabel('작업 지시', { exact: true })).toBeFocused();
-  await page.getByLabel('작업 지시', { exact: true }).fill('선택한 old를 new로 수정해줘');
-  await page.getByLabel('작업 지시', { exact: true }).press('Control+Enter');
+  await expect(page.getByLabel('작업 명령', { exact: true })).toBeFocused();
+  await page.getByLabel('작업 명령', { exact: true }).fill('선택한 old를 new로 수정해줘');
+  await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
   await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
   await expect(editor).toHaveValue('before\nnew\nafter\n');
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe(original);
   await agent.locator('.coding-agent__changes summary').click();
   await agent.getByRole('button', { name: '이 선택 편집 되돌리기', exact: true }).click();
   await expect(editor).toHaveValue(original);
-  await page.getByLabel('작업 지시', { exact: true }).press('Control+Enter');
+  await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
   await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
   await expect(editor).toHaveValue('before\nnew\nafter\n');
   await editor.press('Control+s');
@@ -216,11 +216,11 @@ test('native Agent probes tools, changes real project through host, approves com
   await page.locator('#coding-agent-model').selectOption(model);
   await agent.getByRole('button', { name: '모델 도구 호출 검사', exact: true }).click();
   await expect(agent.getByRole('status')).toContainText('검사 통과');
-  await page.getByLabel('작업 지시', { exact: true }).fill('작업안');
-  await page.getByLabel('작업 지시', { exact: true }).press('Enter');
-  await expect(page.getByLabel('작업 지시', { exact: true })).toHaveValue('작업안\n');
+  await page.getByLabel('작업 명령', { exact: true }).fill('작업안');
+  await page.getByLabel('작업 명령', { exact: true }).press('Enter');
+  await expect(page.getByLabel('작업 명령', { exact: true })).toHaveValue('작업안\n');
   expect(taskTurns.size).toBe(0);
-  await page.getByLabel('작업 지시', { exact: true }).fill('파일을 만들고 테스트해줘');
+  await page.getByLabel('작업 명령', { exact: true }).fill('파일을 만들고 테스트해줘');
   await page.locator('#coding-agent-model').focus();
   await page.keyboard.press('Control+Enter');
   const approval = page.locator('.coding-agent__approval');
@@ -239,12 +239,12 @@ test('native Agent probes tools, changes real project through host, approves com
   await expect(agent.locator('.coding-agent__diff')).toContainText('hello agent');
   await page.screenshot({ path: testInfo.outputPath('coding-agent-complete.png'), fullPage: true });
 
-  await page.getByLabel('작업 지시', { exact: true }).evaluate((element: HTMLTextAreaElement) => {
+  await page.getByLabel('작업 명령', { exact: true }).evaluate((element: HTMLTextAreaElement) => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(element, '중지 IME 단축키 확인');
     element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', code: 'NumpadEnter', keyCode: 229, isComposing: true, ctrlKey: true, bubbles: true, cancelable: true }));
   });
   await expect(approval).toBeVisible();
-  await expect(page.getByLabel('작업 지시', { exact: true })).toHaveValue('중지 IME 단축키 확인');
+  await expect(page.getByLabel('작업 명령', { exact: true })).toHaveValue('중지 IME 단축키 확인');
   await page.keyboard.press('Escape');
   await expect(approval).toHaveCount(0);
   await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
@@ -262,6 +262,10 @@ test('Agent automatically selects a downloaded model beside the request input', 
   const composer = page.locator('.coding-agent__composer');
   await expect(composer.locator('.coding-agent__model-fold')).not.toHaveAttribute('open', '');
   await expect(composer.locator('.coding-agent__task-fold')).not.toHaveAttribute('open', '');
+  await expect(composer.locator('#coding-agent-task')).toBeVisible();
+  await expect(composer.getByRole('button', { name: '작업 실행', exact: true })).toBeVisible();
+  await expect(page.locator('.coding-agent__scroll .coding-agent__target-actions')).toBeVisible();
+  await expect(composer.locator('.coding-agent__target-actions')).toHaveCount(0);
   await composer.locator('.coding-agent__model-fold > summary').click();
   await composer.locator('.coding-agent__task-fold > summary').click();
   await expect(composer.locator('#coding-agent-model')).toHaveValue(model);

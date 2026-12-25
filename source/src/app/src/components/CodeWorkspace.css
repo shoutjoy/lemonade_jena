@@ -61,3 +61,15 @@
 .code-workspace__path-menu { position: fixed; z-index: 10000; width: 230px; max-width: 100vw; box-sizing: border-box; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text-primary); box-shadow: 0 6px 24px #0006; }
 .code-workspace__path-menu button { width: 100%; padding: 10px; border: 0; border-radius: 4px; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .code-workspace__path-menu button:hover, .code-workspace__path-menu button:focus-visible { background: var(--accent-soft); outline: 1px solid var(--accent); }
+
+.code-workspace__edit-layer { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.code-workspace__edit-layer > .code-workspace__highlight,
+.code-workspace__edit-layer > .code-workspace__textarea { position: absolute; inset: 0; height: 100%; width: 100%; overflow: scroll; scrollbar-gutter: stable; font-variant-ligatures: none; letter-spacing: normal; }
+.code-workspace__edit-layer > .code-workspace__highlight { pointer-events: none; }
+.code-workspace__edit-layer > .code-workspace__textarea { background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--text-primary); }
+.code-workspace__textarea::selection { background: var(--accent-soft); }
+.code-workspace__textarea:disabled { opacity: 1; }
+@media (forced-colors: active) {
+  .code-workspace__edit-layer > .code-workspace__highlight { visibility: hidden; }
+  .code-workspace__edit-layer > .code-workspace__textarea { color: CanvasText; -webkit-text-fill-color: CanvasText; caret-color: CanvasText; }
+}

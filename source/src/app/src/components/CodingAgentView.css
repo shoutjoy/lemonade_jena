@@ -86,3 +86,6 @@
 .coding-agent__model-fold > summary, .coding-agent__task-fold > summary { font-size: 14px; font-weight: 600; }
 .coding-agent__model-fold .coding-agent__model--composer { position: static; border: 0; margin: 10px 0 0; padding: 0; background: transparent; }
 .coding-agent__task-fold form { margin-top: 12px; }
+
+.coding-agent__input-label { display: block; margin: 8px 0; }
+.coding-agent__scroll > .coding-agent__target-actions { margin-bottom: 12px; }

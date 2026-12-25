@@ -4,6 +4,7 @@
   "serverVersion": "2026.43.3.0",
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
+    "syntax-highlighted-editing",
     "coding-agent-workspace",
     "agent-file-scope",
     "agent-ctrl-l-selection-edit",
@@ -65,7 +66,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "724E4748248D5446447B2DA91FA886FF735A74BF45DC71465B95A231289EC645"
+      "sha256": "9C60F402926CDA3BC04C42E7AFCC6A1D0A00D84DDD5F4D14635F06702A5C9CCC"
     },
     {
       "path": "bin\\lemonade-app.cmd",

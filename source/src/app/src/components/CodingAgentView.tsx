@@ -197,6 +197,24 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <p>만들고 싶은 기능을 적으세요. 에이전트가 프로젝트를 읽고 파일을 수정하며, 실행 결과를 확인해 다음 작업을 이어갑니다.</p>
     </header>
     {!native && <p role="alert" className="coding-agent__notice">로컬 파일 수정과 명령 실행은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.</p>}
+      <div className="coding-agent__actions coding-agent__target-actions">
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
+          if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ block: 'nearest' }); }
+        }}>편집 대상 설정</button>
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace()}>편집기 열기</button>
+        <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => {
+          const name = project && activeProjectFile(project);
+          if (name) window.dispatchEvent(new Event(REQUEST_AGENT_FILE)); else setNotice('프로젝트 파일을 편집기에서 먼저 열어 주세요.');
+        }}>현재 파일 지정</button>
+        <button type="button" className="btn btn--ghost" disabled={busy} onMouseDown={event => event.preventDefault()} onClick={() => window.dispatchEvent(new Event(REQUEST_AGENT_SELECTION))}>선택 가져오기 (Ctrl+L)</button>
+      </div>
+      <div className="coding-agent__target" aria-label="현재 작업 범위">
+        <strong>{selection ? `선택 영역 · ${selection.name} · ${selection.startLine}~${selection.endLine}줄` : targetFile ? `지정 파일 · ${targetFile}` : '프로젝트 전체'} · {mode === 'edit' ? '구현·수정' : mode === 'review' ? '읽기 전용 검토' : '읽기 전용 계획'}</strong>
+        {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('프로젝트 전체 범위로 전환했습니다.'); }}>대상 해제</button>}
+        {targetFile && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ projectFile: targetFile })}>대상 파일 열기</button>}
+      </div>
+      {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><pre>{selectionPreview}</pre></details>}
+      {notice && <p className="coding-agent__notice-text" aria-live="polite">{notice}</p>}
     <details ref={settingsRef} className="coding-agent__settings"><summary>프로젝트 · 편집 대상 · 모델 설정</summary>
     <ProjectWorkspace disabled={busy} />
     <section className="coding-agent__scope" aria-labelledby="coding-agent-scope-title">
@@ -253,30 +271,13 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       </select>
       </div>
       </details>
-      <div className="coding-agent__actions coding-agent__target-actions">
-        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
-          if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ block: 'nearest' }); }
-        }}>편집 대상 설정</button>
-        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace()}>편집기 열기</button>
-        <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => {
-          const name = project && activeProjectFile(project);
-          if (name) window.dispatchEvent(new Event(REQUEST_AGENT_FILE)); else setNotice('프로젝트 파일을 편집기에서 먼저 열어 주세요.');
-        }}>현재 파일 지정</button>
-        <button type="button" className="btn btn--ghost" disabled={busy} onMouseDown={event => event.preventDefault()} onClick={() => window.dispatchEvent(new Event(REQUEST_AGENT_SELECTION))}>선택 가져오기 (Ctrl+L)</button>
-      </div>
-      <div className="coding-agent__target" aria-label="현재 작업 범위">
-        <strong>{selection ? `선택 영역 · ${selection.name} · ${selection.startLine}~${selection.endLine}줄` : targetFile ? `지정 파일 · ${targetFile}` : '프로젝트 전체'} · {mode === 'edit' ? '구현·수정' : mode === 'review' ? '읽기 전용 검토' : '읽기 전용 계획'}</strong>
-        {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('프로젝트 전체 범위로 전환했습니다.'); }}>대상 해제</button>}
-        {targetFile && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ projectFile: targetFile })}>대상 파일 열기</button>}
-      </div>
-      {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><pre>{selectionPreview}</pre></details>}
-      {notice && <p className="coding-agent__notice-text" aria-live="polite">{notice}</p>}
-    <details className="coding-agent__task-fold"><summary>작업 지시</summary>
     <form onSubmit={event => { event.preventDefault(); void start(false); }}>
-      <label htmlFor="coding-agent-task">작업 지시</label>
+      <details className="coding-agent__task-fold"><summary>작업 지시</summary>
       <div className="coding-agent__quick" aria-label="빠른 작업 지시">
         {[['오류 수정', '오류 원인을 찾고 관련 코드를 수정해줘.'], ['리팩터링', '기존 동작을 유지하면서 코드를 읽기 쉽게 리팩터링해줘.'], ['테스트 추가', '현재 동작을 확인하는 테스트를 추가해줘.'], ['주석·문서', '이 코드의 사용법과 필요한 설명을 정리해줘.']].map(([label, text]) => <button key={label} type="button" className="btn btn--ghost" disabled={busy} onClick={() => quickTask(text)}>{label}</button>)}
       </div>
+      </details>
+      <label className="coding-agent__input-label" htmlFor="coding-agent-task">작업 명령</label>
       <textarea id="coding-agent-task" ref={inputRef} value={task} disabled={busy} onChange={event => setTask(event.target.value)} placeholder="예: 지정한 파일의 오류를 수정해줘. Ctrl+L로 선택한 부분만 수정할 수도 있습니다." rows={3} />
       <div className="coding-agent__actions">
         <button className="btn btn--primary" type="submit" aria-label="작업 실행" aria-keyshortcuts="Control+Enter Meta+Enter" disabled={!canRun}><Icon name="play" size={15} /> 작업 실행 (Ctrl+Enter)</button>
@@ -285,7 +286,6 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <span>{busy ? '작업 진행 중' : selection ? `선택 영역 · ${selection.name}` : project ? `작업 폴더 · ${project.path}` : '프로젝트 폴더 또는 편집기 선택 영역을 지정하세요.'}</span>
       </div>
     </form>
-    </details>
     {pending && <section className="coding-agent__approval" aria-labelledby="coding-agent-approval-title" role="alert">
       <h2 id="coding-agent-approval-title">명령 실행 승인</h2>
       <p>시작 폴더: {project?.path}</p>
