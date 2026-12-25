@@ -215,7 +215,7 @@ test('native Agent probes tools, changes real project through host, approves com
   await expect(agent.getByRole('heading', { name: '코딩 에이전트', exact: true })).toBeVisible();
   await page.locator('#coding-agent-model').selectOption(model);
   await agent.getByRole('button', { name: '모델 도구 호출 검사', exact: true }).click();
-  await expect(agent.getByRole('status')).toContainText('검사 통과');
+  await expect(agent.locator('.coding-agent__model').getByRole('status')).toContainText('검사 통과');
   await page.getByLabel('작업 명령', { exact: true }).fill('작업안');
   await page.getByLabel('작업 명령', { exact: true }).press('Enter');
   await expect(page.getByLabel('작업 명령', { exact: true })).toHaveValue('작업안\n');
@@ -288,4 +288,41 @@ test('Model settings remain available in settings and while the composer is scro
   await expect(agent.locator('#coding-agent-settings-model')).toHaveValue(model);
   await agent.locator('.coding-agent__composer').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect(agent.locator('#coding-agent-model')).toBeInViewport();
+});
+
+test('Agent animates the command border, reports response metrics, and clears activity on stop', async ({ page }, testInfo) => {
+  await nativeProject(page, { 'app.js': 'old' });
+  await mockModel(page);
+  let requests = 0;
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    requests++;
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((item: any) => item.role === 'tool');
+    if (requests > 1) await new Promise(resolve => setTimeout(resolve, 5000));
+    const message = results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', content: '', tool_calls: [{ id: 'probe', type: 'function', function: { name: 'agent_capability_check', arguments: JSON.stringify({ challenge: body.messages[1].content }) } }] };
+    await route.fulfill({ json: { choices: [{ message, finish_reason: results.length ? 'stop' : 'tool_calls' }], usage: { prompt_tokens: 321, completion_tokens: 24 }, timings: { predicted_per_second: 12.5 } } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  await page.getByLabel('작업 명령', { exact: true }).fill('검토해줘');
+  await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
+  const command = agent.locator('.coding-agent__command');
+  await expect(command).toHaveAttribute('aria-busy', 'true');
+  expect(await command.evaluate(el => getComputedStyle(el, '::after').animationName)).toBe('coding-agent-orbit');
+  const metrics = agent.getByLabel('작업 실행 통계');
+  await expect(metrics).toContainText('321 tok');
+  await expect(metrics).toContainText('12.5 tok/s');
+  await page.screenshot({ path: testInfo.outputPath('agent-running-glow.png') });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await command.evaluate(el => getComputedStyle(el, '::after').animationName)).toBe('none');
+  await page.keyboard.press('Escape');
+  await expect(command).toHaveAttribute('aria-busy', 'false');
+  await expect(command).not.toHaveClass(/command--busy/);
+  await expect(metrics).toContainText('실행 종료');
+  await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
+  await expect(metrics).toContainText('측정 중');
+  await expect(metrics).not.toContainText('321 tok');
+  await agent.getByRole('button', { name: '중지', exact: true }).click();
+  await expect(command).toHaveAttribute('aria-busy', 'false');
 });
