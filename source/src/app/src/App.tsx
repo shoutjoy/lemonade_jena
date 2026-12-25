@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRe
 import type { LoadedModel, ModelInfo } from './api';
 import { Icon } from './components/Icon';
 import ChatView from './components/ChatView';
+import CodeWorkspace from './components/CodeWorkspace';
 import { scheduleIdleWork } from './startupScheduler';
 import { attachServerModelState, useServerModelState } from './features/models/modelState';
 import { preloadInteractionSurfaces } from './interactionPreload';
@@ -1349,6 +1350,7 @@ const App: React.FC = () => {
         )}
       </main>
       </div>
+      <CodeWorkspace key={clientDataResetNonce} disabled={false} />
     </>
   );
 };

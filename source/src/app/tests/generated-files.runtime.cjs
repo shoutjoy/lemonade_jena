@@ -20,9 +20,14 @@ function load(filename) {
 }
 const files = load('../src/features/chatHistory/generatedFiles.ts');
 const { buildFileRuntime } = load('../src/tools/fileTools.ts');
+const { fileLanguage, resolveProjectAsset } = load('../src/features/chatHistory/codeWorkspace.ts');
 const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCallPersistence.ts');
 
 (async () => {
+  for (const [name, language] of [['main.py', 'python'], ['app.js', 'javascript'], ['index.html', 'xml'], ['theme.style', 'css'], ['note.txt', 'plaintext'], ['run.bat', 'dos']]) assert.equal(fileLanguage(name).language, language);
+  assert.equal(resolveProjectAsset('pages/index.html', '../style.css?version=1'), 'style.css');
+  assert.equal(resolveProjectAsset('pages/index.html', './scripts/app.js'), 'pages/scripts/app.js');
+  for (const ref of ['../../escape', 'https://example.com/a.js', '//example.com/a.js', 'C:/x', '..%2F..%2Fescape', 'a\\b']) assert.throws(() => resolveProjectAsset('pages/index.html', ref));
   for (const name of ['../x.py', '/x', 'C:/x', 'a\\b', 'NUL.txt', 'x/CON', 'x.', 'x//a', '']) {
     assert.throws(() => files.validateFiles([{ name, content: '' }]), name);
   }

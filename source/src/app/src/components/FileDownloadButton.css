@@ -5,6 +5,7 @@
   gap: 10px;
   margin-top: 14px;
 }
+.generated-files__item { display: flex; flex-direction: column; gap: 4px; align-items: stretch; max-width: 100%; }
 .file-download {
   --file-color: #cbd5e1;
   --file-light-color: #475569;

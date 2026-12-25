@@ -2,6 +2,7 @@ import GeneratedFiles from './GeneratedFiles';
 import FileDownloadButton from './FileDownloadButton';
 import ProjectWorkspace from './ProjectWorkspace';
 import { useProject } from '../features/chatHistory/projectWorkspace';
+import { activeSkillsPrompt } from '../features/extensions/skills';
 import { codeFiles, filesZip, saveDownload, uniqueFiles, validateFiles } from '../features/chatHistory/generatedFiles';
 import { buildFileRuntime } from '../tools/fileTools';
 import React, { Suspense, lazy, useState, useRef, useCallback, useEffect, useMemo } from 'react';
@@ -3676,6 +3677,10 @@ ${index}`;
 
     const systemPrompts: string[] = [];
     if (toolRuntime?.systemPrompt) systemPrompts.push(toolRuntime.systemPrompt);
+    if (allowTools) {
+      const skillPrompt = activeSkillsPrompt();
+      if (skillPrompt) systemPrompts.push(skillPrompt);
+    }
 
     if (systemPrompts.length > 0) {
       chatMessages.push({ role: 'system' as const, content: systemPrompts.join('\n\n') });
@@ -3731,6 +3736,7 @@ ${index}`;
     modeSupportsMcp,
     canUseAudioInput,
     persistMcpEnabled,
+    project,
     selectedMcpServerIds,
     selectedMcpToolNames,
     hasImageTools,

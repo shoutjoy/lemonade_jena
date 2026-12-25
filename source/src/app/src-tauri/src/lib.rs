@@ -6,6 +6,7 @@ pub mod beacon;
 pub mod commands;
 mod research;
 mod project;
+mod mcp_client;
 pub mod events;
 pub mod settings;
 pub mod tray_launcher;
@@ -91,6 +92,7 @@ pub fn run() {
 
     builder
         .manage(project::Projects::default())
+        .manage(mcp_client::McpHost::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_deep_link::init())
@@ -187,6 +189,7 @@ pub fn run() {
             project::list_project_files,
             project::read_project_file,
             project::write_project_files,
+            mcp_client::mcp_client_action,
             research::search_research,
         ])
         .run(tauri::generate_context!())

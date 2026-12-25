@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { createProjectFolder, listProjectFiles, PROJECT_FILES_CHANGED, readProjectFile, selectProject, setProject, useProject, writeProjectFiles } from '../features/chatHistory/projectWorkspace';
 import './ProjectWorkspace.css';
 
@@ -40,11 +41,12 @@ export default function ProjectWorkspace({ disabled }: { disabled: boolean }) {
     return () => { active = false; window.removeEventListener(PROJECT_FILES_CHANGED, update); };
   }, [project]);
 
-  if (!window.__TAURI_INTERNALS__) return null;
+  if (!window.__TAURI_INTERNALS__) return <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>코드 작업실 열기</button>;
   return <details className="project-workspace">
     <summary>프로젝트 폴더{project ? ` · ${project.path}` : ' · 폴더에 앱 만들기·수정'}</summary>
     <p>폴더를 선택하면 AI가 그 안의 파일을 읽고 생성·수정할 수 있습니다. 선택은 앱을 닫을 때까지 유지됩니다.</p>
     <div className="project-workspace__actions">
+      <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>코드 작업실 열기</button>
       <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => {
         if (!canDiscard()) return;
         void run(async () => { const chosen = await selectProject(); if (chosen) { reset(); setProject(chosen); } });

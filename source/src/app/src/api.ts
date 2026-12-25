@@ -1964,69 +1964,40 @@ class LemonadeAPI {
 
   // ── External MCP client ─────────────────────────────────────────
 
+  private async nativeMcp<T>(action: string, payload: unknown = {}): Promise<T> {
+    if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) throw new Error('외부 MCP 설치·연결은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.');
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<T>('mcp_client_action', { action, payload });
+  }
+
   async listMcpServers(): Promise<McpServerState[]> {
-    return [];
+    if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) return [];
+    return this.nativeMcp('list');
   }
 
   async probeMcpAccess(): Promise<{ ok: true; servers: McpServerState[] } | { ok: false; status: number }> {
-    return { ok: false, status: 0 };
+    try { return { ok: true, servers: await this.nativeMcp<McpServerState[]>('list') }; }
+    catch { return { ok: false, status: 0 }; }
   }
 
-  async saveMcpServer(
-    server: Omit<McpServerConfig, 'id' | 'transport'> & {
-      id?: string;
-      transport: Exclude<McpTransport, 'builtin'>;
-    },
-  ): Promise<McpServerConfig> {
-    void server;
-    throw new Error('External MCP connections are temporarily unavailable.');
+  async saveMcpServer(server: Omit<McpServerConfig, 'id' | 'transport'> & { id?: string; transport: Exclude<McpTransport, 'builtin'> }): Promise<McpServerConfig> {
+    return this.nativeMcp('save', server);
   }
 
-  async testMcpServer(
-    server: Omit<McpServerConfig, 'id' | 'transport'> & {
-      id?: string;
-      transport: Exclude<McpTransport, 'builtin'>;
-    },
-  ): Promise<McpServerState> {
-    void server;
-    throw new Error('External MCP connections are temporarily unavailable.');
+  async testMcpServer(server: Omit<McpServerConfig, 'id' | 'transport'> & { id?: string; transport: Exclude<McpTransport, 'builtin'> }): Promise<McpServerState> {
+    return this.nativeMcp('test', server);
   }
 
-  async removeMcpServer(id: string): Promise<void> {
-    void id;
-    throw new Error('External MCP connections are temporarily unavailable.');
-  }
-
-  async connectMcpServer(id: string): Promise<McpServerState> {
-    void id;
-    throw new Error('External MCP connections are temporarily unavailable.');
-  }
-
-  async disconnectMcpServer(id: string): Promise<McpServerState> {
-    void id;
-    throw new Error('External MCP connections are temporarily unavailable.');
-  }
-
-  async refreshMcpServerTools(id: string): Promise<McpServerState> {
-    void id;
-    throw new Error('External MCP connections are temporarily unavailable.');
-  }
-
+  async removeMcpServer(id: string): Promise<void> { await this.nativeMcp('remove', { id }); }
+  async connectMcpServer(id: string): Promise<McpServerState> { return this.nativeMcp('connect', { id }); }
+  async disconnectMcpServer(id: string): Promise<McpServerState> { return this.nativeMcp('disconnect', { id }); }
+  async refreshMcpServerTools(id: string): Promise<McpServerState> { return this.nativeMcp('refresh', { id }); }
   async listMcpTools(): Promise<McpToolCatalogEntry[]> {
-    return [];
+    if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) return [];
+    return this.nativeMcp('tools');
   }
-
-  async callMcpTool(
-    serverId: string,
-    name: string,
-    args: Record<string, unknown>,
-    timeoutMs?: number,
-  ): Promise<McpToolCallResponse> {
-    void serverId;
-    void name;
-    void args;
-    void timeoutMs;
-    throw new Error('External MCP connections are temporarily unavailable.');
+  async callMcpTool(serverId: string, name: string, args: Record<string, unknown>, timeoutMs?: number): Promise<McpToolCallResponse> {
+    return this.nativeMcp('call', { id: serverId, name, arguments: args, ...(timeoutMs ? { timeoutMs } : {}) });
   }
 
   // ── Capability-specific inference endpoints ────────────────────

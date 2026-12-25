@@ -4,6 +4,10 @@
   "serverVersion": "2026.43.3.0",
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
+    "code-workspace-tabs-editor",
+    "static-html-preview",
+    "desktop-mcp-install-connect",
+    "user-workflow-skills",
     "file-type-download-colors",
     "project-folder-create-edit",
     "ai-generated-download-files",
@@ -35,7 +39,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "90442A1849F59A31E13CE60E3DECDF8EE69F83754EE1A0EE8258624596689AD1"
+      "sha256": "B02A65588460D3B8D86EF1F0800E46F991B23E7CBBB7335D42DB04F220949205"
     },
     {
       "path": "bin\\lemonade-app.cmd",

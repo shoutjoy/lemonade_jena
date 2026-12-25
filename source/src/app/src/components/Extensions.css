@@ -1,0 +1,9 @@
+.extensions-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.extensions-editor { margin: 12px 0; }
+.extensions-editor textarea { box-sizing: border-box; width: 100%; min-height: 200px; padding: 10px; margin: 10px 0; font-family: monospace; color: var(--text-primary); background: var(--surface-base); border: 1px solid var(--border); border-radius: 6px; resize: vertical; }
+.extensions-editor input { margin-left: 8px; }
+.extensions-skills { list-style: none; margin: 10px 0; padding: 0; }
+.extensions-skills li { padding: 10px 0; border-top: 1px solid var(--border); }
+.extensions-skills label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.extensions-install { padding: 12px; margin: 10px 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.extensions-install a { color: var(--accent); }

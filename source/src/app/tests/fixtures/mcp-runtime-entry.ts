@@ -457,8 +457,31 @@ async function main(): Promise<void> {
   assert.equal(notDownloaded.error, true);
   assert.match(notDownloaded.content, /not downloaded/);
 
+  const originalListServers = api.listMcpServers;
+  const originalListTools = api.listMcpTools;
+  const originalCallTool = api.callMcpTool;
+  const originalConnectServer = api.connectMcpServer;
+  let externalConnected = false;
+  let externalCalls = 0;
+  api.listMcpServers = async () => [{ id: 'srv', name: 'Browser fixture', transport: 'stdio', status: externalConnected ? 'connected' : 'disconnected', connected: externalConnected }];
+  api.connectMcpServer = async () => { externalConnected = true; return (await api.listMcpServers())[0]; };
+  api.listMcpTools = async () => [{ server_id: 'srv', server_name: 'Browser fixture', name: 'snapshot', chat_name: 'ext_srv_0', description: 'Read page', inputSchema: { type: 'object', properties: {} } }];
+  api.callMcpTool = async (id, name, args) => {
+    externalCalls++;
+    assert.equal(id, 'srv'); assert.equal(name, 'snapshot'); assert.deepEqual(args, {});
+    return { server_id: id, tool: name, result: { content: [{ type: 'text', text: 'Page observed' }] } };
+  };
   const external = await buildSelectedMcpRuntime(['srv']);
-  assert.equal(external, null, 'external MCP selections must remain inactive during the transport transition');
+  assert.ok(externalConnected, 'a user-selected saved MCP server must connect before discovery');
+  assert.equal((external!.tools[0] as any).function.name, 'ext_srv_0');
+  const externalResult = await external!.execute({ id: 'external', type: 'function', function: { name: 'ext_srv_0', arguments: '{}' } });
+  assert.equal(externalResult.content, 'Page observed'); assert.equal(externalCalls, 1);
+  const filteredExternal = await buildSelectedMcpRuntime(['srv'], {}, ['different_tool']);
+  assert.equal(filteredExternal, null);
+  api.listMcpServers = originalListServers;
+  api.listMcpTools = originalListTools;
+  api.callMcpTool = originalCallTool;
+  api.connectMcpServer = originalConnectServer;
 
   const first: ChatToolRuntime = { tools: [{ type: 'function', function: { name: 'same', parameters: {} } }], execute: async call => ({ tool_call_id: call.id, role: 'tool', content: 'first' }) };
   const second: ChatToolRuntime = { tools: [{ type: 'function', function: { name: 'same', parameters: {} } }], execute: async call => ({ tool_call_id: call.id, role: 'tool', content: 'second' }) };

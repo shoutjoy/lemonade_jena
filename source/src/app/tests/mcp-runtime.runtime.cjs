@@ -4,7 +4,9 @@ const path = require('node:path');
 const webpack = require('webpack');
 
 (async () => {
-  const outputPath = fs.mkdtempSync(path.join(os.tmpdir(), 'lemonade-mcp-runtime-'));
+  const workRoot = path.resolve(__dirname, '../../../../.test-work');
+  fs.mkdirSync(workRoot, { recursive: true });
+  const outputPath = fs.mkdtempSync(path.join(workRoot, 'lemonade-mcp-runtime-'));
   try {
     await new Promise((resolve, reject) => webpack({
       mode: 'development',
@@ -22,6 +24,7 @@ const webpack = require('webpack');
     const bundled = require(path.join(outputPath, 'test.cjs'));
     await bundled.default;
   } finally {
+    if (!outputPath.startsWith(workRoot + path.sep)) throw new Error('Unexpected test output path');
     setTimeout(() => fs.rmSync(outputPath, { recursive: true, force: true }), 100);
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

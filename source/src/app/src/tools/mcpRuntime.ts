@@ -824,10 +824,13 @@ export function composeMcpRuntimes(runtimes: Array<ChatToolRuntime | null | unde
 }
 
 export async function listMcpServerOptions(): Promise<McpServerOption[]> {
-  return [LEMONADE_MCP_SERVER];
+  const external = await api.listMcpServers();
+  return [LEMONADE_MCP_SERVER, ...external.map(server => ({ id: server.id, name: server.name, transport: server.transport, connected: server.connected, status: server.status, tools: server.tools?.length || 0, lastError: server.last_error }))];
 }
 
 export async function listMcpServerToolOptions(): Promise<McpServerToolOption[]> {
+  const servers = await listMcpServerOptions();
+  const externalTools = await api.listMcpTools();
   return [{
     ...LEMONADE_MCP_SERVER,
     // Opt-in search is shown first in the picker, but stays a normal tool
@@ -839,7 +842,10 @@ export async function listMcpServerToolOptions(): Promise<McpServerToolOption[]>
       description: tool.function.description,
     })).sort((a, b) =>
       Number(b.runtimeName === WEB_SEARCH_TOOL_NAME) - Number(a.runtimeName === WEB_SEARCH_TOOL_NAME)),
-  }];
+  }, ...servers.filter(server => server.id !== LEMONADE_MCP_SERVER_ID).map(server => ({
+    ...server,
+    toolOptions: externalTools.filter(tool => tool.server_id === server.id).map(tool => ({ name: tool.name, runtimeName: tool.chat_name, title: tool.title, description: tool.description })),
+  }))];
 }
 
 export async function buildSelectedMcpRuntime(
@@ -852,8 +858,19 @@ export async function buildSelectedMcpRuntime(
 
   const allowed = allowedToolNames ? new Set(allowedToolNames.filter(Boolean)) : undefined;
   const includeLemonade = selectedIds.includes(LEMONADE_MCP_SERVER_ID);
+  const externalIds = selectedIds.filter(id => id !== LEMONADE_MCP_SERVER_ID);
+  if (externalIds.length) {
+    const servers = await api.listMcpServers();
+    for (const id of externalIds) {
+      const server = servers.find(server => server.id === id);
+      if (!server) throw new Error(`MCP server is no longer configured: ${id}`);
+      if (!server.connected) await api.connectMcpServer(id);
+    }
+  }
+  const externalTools = externalIds.length ? (await api.listMcpTools()).filter(tool => externalIds.includes(tool.server_id)) : [];
 
   return composeMcpRuntimes([
     includeLemonade ? buildLemonadeRuntime(context, allowed) : null,
+    buildExternalRuntime(externalTools, allowed),
   ]);
 }

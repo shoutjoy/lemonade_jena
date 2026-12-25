@@ -6,6 +6,9 @@ import api, {
   friendlyErrorMessage,
 } from '../api';
 import { translate, useI18n } from '../i18n';
+import SkillsPanel from './SkillsPanel';
+import { npmMcpConfig, parseMcpImport, PLAYWRIGHT_MCP, type ImportableMcp } from '../features/extensions/mcpInstall';
+import './Extensions.css';
 
 const MCP_PROTOCOL_VERSION = '2025-11-25';
 const CLIENT_VERSION = '0.1.0';
@@ -238,6 +241,11 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
   const [formError, setFormError] = useState('');
   const [testNotice, setTestNotice] = useState('');
   const [copyNotice, setCopyNotice] = useState('');
+  const [packageSpec, setPackageSpec] = useState('');
+  const [importJson, setImportJson] = useState('');
+  const [importedServers, setImportedServers] = useState<ImportableMcp[]>([]);
+  const [installNotice, setInstallNotice] = useState('');
+  const importRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mcpUrl = `${api.baseUrl}/mcp`;
@@ -321,7 +329,7 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
   }, []);
 
   useEffect(() => {
-    if (!isActive || connectionStatus !== 'connected') {
+    if (!isActive) {
       abortRef.current?.abort();
       setGatewayStatus('idle');
       setGatewayTools([]);
@@ -330,13 +338,15 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
       setAdminAccess('checking');
       return;
     }
-    const flag = api.highSecurity;
-    setSecure(flag === false ? false : true);
-    void loadGatewayTools();
-    setAdminAccess('unavailable');
+    const native = Boolean(window.__TAURI_INTERNALS__);
+    setSecure(native);
+    if (connectionStatus === 'connected') void loadGatewayTools();
+    else setGatewayStatus('unavailable');
+    if (native) void probeAccess();
+    else setAdminAccess('unavailable');
     setHostError('');
     return () => abortRef.current?.abort();
-  }, [connectionStatus, isActive, loadGatewayTools]);
+  }, [connectionStatus, isActive, loadGatewayTools, probeAccess]);
 
   const gatewayLabel = gatewayStatus === 'connected' ? t('Connected')
     : gatewayStatus === 'checking' ? t('Checking…')
@@ -347,6 +357,11 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
     setDraft(nextDraft);
     setFormError('');
     setTestNotice('');
+  };
+  const prepareInstall = (config: ImportableMcp) => {
+    resetForm(draftFromServer({ ...config, id: '', status: 'disconnected', connected: false }));
+    setShowForm(true);
+    setInstallNotice('설정을 확인한 뒤 저장 및 연결을 누르면 설치·실행합니다.');
   };
 
   const applyAdminKey = async () => {
@@ -383,6 +398,7 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
       const toolCount = tested.tools?.length || 0;
       setTestNotice(`Connection successful · ${toolCount} tool${toolCount === 1 ? '' : 's'} · protocol ${tested.protocol_version || 'unknown'}`);
     } catch (error) {
+      await probeAccess();
       setFormError(t(friendlyErrorMessage(error)));
     } finally {
       setBusyId('');
@@ -401,6 +417,7 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
       resetForm();
       setShowForm(false);
     } catch (error) {
+      await probeAccess();
       setFormError(t(friendlyErrorMessage(error)));
     } finally {
       setBusyId('');
@@ -479,7 +496,7 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
                   if (showForm) setShowForm(false);
                   else { resetForm(); setShowForm(true); }
                 }}
-                disabled={connectionStatus !== 'connected'}
+                disabled={Boolean(busyId)}
               >
                 {showForm ? t('Cancel') : t('Add server')}
               </button>
@@ -490,9 +507,9 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
             <p className="connect__empty">{t('Checking MCP administration access…')}</p>
           ) : secure === false ? (
             <div className="connect__notice mcp-panel__security-warning" role="note" data-mcp-security-warning>
-              <p><strong>{t('External MCP servers are unavailable on this server.')}</strong></p>
+              <p><strong>외부 MCP 설치·연결은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.</strong></p>
               <p>
-                {t('Due to security constraints, using external MCP servers requires your server to be set up with either a general API key (LEMONADE_API_KEY) or a dedicated admin API key (LEMONADE_ADMIN_API_KEY). Please set the respective environment variable in your Lemonade Server launch script, then restart the server to use this feature.')}
+                MCP는 이 PC에서 실행되고 연결 설정은 이 앱에 저장됩니다. 브라우저 버전에서는 기본 Lemonade 도구를 사용할 수 있습니다.
               </p>
             </div>
           ) : adminAccess === 'unavailable' ? (
@@ -522,6 +539,32 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
             </div>
           ) : (
             <>
+              <div className="extensions-install" aria-label="MCP 설치·가져오기">
+                <h4>MCP 앱 설치·추가</h4>
+                <p>npm MCP는 Node.js가 필요하며 처음 연결할 때 패키지를 내려받아 실행합니다. 브라우저 MCP는 이 PC의 Chrome을 사용합니다. 연결 후 채팅의 도구 메뉴에서 서버를 선택하세요.</p>
+                <div className="extensions-actions">
+                  <button type="button" className="btn btn--ghost" disabled={Boolean(busyId)} onClick={() => prepareInstall(PLAYWRIGHT_MCP)}>Playwright 브라우저 MCP 설치</button>
+                  <a href="https://github.com/microsoft/playwright-mcp" target="_blank" rel="noreferrer">Playwright MCP 안내</a>
+                </div>
+                <label>npm MCP 패키지<input aria-label="npm MCP 패키지" value={packageSpec} onChange={event => setPackageSpec(event.target.value)} placeholder="예: @playwright/mcp@latest" /></label>
+                <button type="button" className="btn btn--ghost" disabled={Boolean(busyId) || !packageSpec.trim()} onClick={() => {
+                  try { prepareInstall(npmMcpConfig(packageSpec)); } catch (error) { setInstallNotice(String(error)); }
+                }}>패키지 설치 설정 열기</button>
+                <details><summary>MCP JSON 가져오기</summary>
+                  <p>mcpServers / servers JSON을 붙여 넣거나 파일을 선택하고, 가져올 서버의 설정을 확인하세요. 비밀 값은 환경 변수 참조로만 가져옵니다.</p>
+                  <button type="button" className="btn btn--ghost" onClick={() => importRef.current?.click()}>MCP JSON 파일 열기</button>
+                  <input type="file" hidden ref={importRef} accept=".json,application/json" onChange={event => {
+                    const file = event.target.files?.[0]; event.target.value = '';
+                    if (!file) return;
+                    if (file.size > 256 * 1024) { setInstallNotice('MCP JSON은 최대 256KB입니다.'); return; }
+                    void file.text().then(text => { setImportJson(text); setImportedServers(parseMcpImport(text)); setInstallNotice('가져올 서버의 설정 열기 버튼을 누르세요.'); }).catch(error => setInstallNotice(String(error)));
+                  }} />
+                  <div className="extensions-editor"><textarea aria-label="MCP JSON" value={importJson} onChange={event => setImportJson(event.target.value)} placeholder={'{"mcpServers":{"browser":{"command":"npx","args":["-y","@playwright/mcp@latest"]}}}'} /></div>
+                  <button type="button" className="btn btn--ghost" onClick={() => { try { setImportedServers(parseMcpImport(importJson)); setInstallNotice('가져올 서버를 선택하세요.'); } catch (error) { setInstallNotice(String(error)); } }}>JSON 확인</button>
+                  <div className="extensions-actions">{importedServers.map((server, index) => <button key={index} type="button" className="btn btn--ghost" onClick={() => prepareInstall(server)}>{server.name} 설정 열기</button>)}</div>
+                </details>
+                <p role="status">{installNotice}</p>
+              </div>
               {showForm && (
                 <form className="mcp-server-form" onSubmit={saveServer}>
                   <fieldset className="mcp-server-form__transport mcp-server-form__wide">
@@ -666,6 +709,7 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
             </>
           )}
         </section>
+        <SkillsPanel />
       </div>
     </section>
   );
