@@ -4,6 +4,8 @@
   "serverVersion": "2026.43.3.0",
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
+    "agent-adaptive-context",
+    "agent-length-retry",
     "syntax-highlighted-editing",
     "coding-agent-workspace",
     "agent-file-scope",
@@ -32,6 +34,7 @@
     "editor-to-chat-file-context",
     "code-workspace-tabs-editor",
     "static-html-preview",
+    "markdown-pv-preview",
     "desktop-mcp-install-connect",
     "user-workflow-skills",
     "focused-code-edit-skill",
@@ -66,7 +69,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "A5C72FAE4C9AE9335141E599CC5B01CE2FA4C2416DEDF3E69D60602BDD54AE43"
+      "sha256": "47D3C2BC212FDDA61062179757FF961EAB1CFA1D6BC00A2206C44AA140D45F40"
     },
     {
       "path": "bin\\lemonade-app.cmd",

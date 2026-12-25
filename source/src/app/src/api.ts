@@ -4,6 +4,7 @@
  * and model downloads, and health polling.
  */
 
+import { agentPromptTokens, fitAgentContext } from './features/agent/contextBudget';
 import type { RecipeOptions } from './modelConfiguration';
 import { withResearchAnswerGuidance } from './features/research/answerGuidance';
 import { COLLECTION_IMAGE_SIZE } from './features/collections/collectionImageConfig';
@@ -3084,35 +3085,71 @@ class LemonadeAPI {
     }
   }
 
+  private _agentPromptRatios = new Map<string, number>();
+
   async agentCompletion(
     model: string, messages: ChatMessage[], tools: Record<string, unknown>[], signal: AbortSignal,
     onStats?: (stats: AgentStats) => void,
+    onAdjustment?: (text: string) => void,
   ): Promise<{ message: ChatMessage; finishReason: string }> {
-    const started = performance.now();
-    const data = await this._json<Record<string, any>>('/api/v1/chat/completions', {
-      method: 'POST', includeSessionHeaders: true, signal,
-      body: { model, messages, tools, tool_choice: 'auto', stream: false, temperature: 0.2,
-        max_tokens: 2048, enable_thinking: false, think: false, chat_template_kwargs: { enable_thinking: false } },
-    });
-    if (data.error) throw new Error(data.error?.message || 'Agent completion failed');
-    const choice = data.choices?.[0];
-    if (!choice?.message || choice.message.role !== 'assistant') throw new Error('모델 응답 형식이 올바르지 않습니다.');
-    if (!['stop', 'tool_calls'].includes(choice.finish_reason)) throw new Error(`모델 응답이 완료되지 않았습니다 (${choice.finish_reason}). 도구를 실행하지 않았습니다.`);
-    const count = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
-    const prompt = count(data.usage?.prompt_tokens);
-    const processed = count(data.timings?.prompt_n);
-    const cached = count(data.timings?.cache_n);
-    const outputTokens = count(data.usage?.completion_tokens) ?? count(data.timings?.predicted_n);
-    const decodeSpeed = count(data.timings?.predicted_per_second);
-    const decodeMs = count(data.timings?.predicted_ms);
-    const seconds = (performance.now() - started) / 1000;
-    onStats?.({
-      promptTokens: prompt ?? (processed === null ? null : processed + (cached ?? 0)),
-      outputTokens,
-      tokensPerSecond: decodeSpeed ?? (outputTokens !== null && decodeMs !== null && decodeMs > 0 ? outputTokens / (decodeMs / 1000) : outputTokens !== null && seconds > 0 ? outputTokens / seconds : null),
-      speedSource: decodeSpeed !== null || (decodeMs !== null && decodeMs > 0) ? 'decode' : 'request',
-    });
-    return { message: choice.message, finishReason: choice.finish_reason };
+    const runtime = this.loadedModels.find(candidate => candidate.model_name.toLowerCase() === model.trim().toLowerCase());
+    const configured = runtime ? await this.loadedModelContextSize(runtime) : null;
+    const context = Math.floor(effectiveSlotContextSize(configured, runtime?.recipe, runtime?.launch_command) || 4096);
+    let ratio = this._agentPromptRatios.get(model) || 1;
+    const ceiling = Math.min(16384, Math.floor(context * 0.65));
+    let output = Math.min(4096, Math.floor(context * 0.4));
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+      const fitted = fitAgentContext(messages, tools, context, output, ratio);
+      if (fitted.removed) onAdjustment?.(`응답 공간 ${output.toLocaleString()}토큰 확보 · 오래된 도구 기록 ${fitted.removed}개 축약`);
+      const started = performance.now();
+      let data: Record<string, any>;
+      try {
+        data = await this._json<Record<string, any>>('/api/v1/chat/completions', {
+          method: 'POST', includeSessionHeaders: true, signal,
+          body: { model, messages: fitted.messages, tools, tool_choice: 'auto', stream: false, temperature: 0.2,
+            max_tokens: output, enable_thinking: false, think: false, chat_template_kwargs: { enable_thinking: false } },
+        });
+      } catch (error) {
+        if (!signal.aborted && attempt < 2 && /context.{0,40}(exceed|full|too (?:long|large))|exceed.{0,40}context|prompt.{0,30}too long|maximum context length/i.test(String(error))) {
+          ratio *= 1.5;
+          this._agentPromptRatios.set(model, ratio);
+          onAdjustment?.('서버 컨텍스트 한도 감지 · 입력 기록을 더 줄여 재요청합니다.');
+          continue;
+        }
+        throw error;
+      }
+      if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+      if (data.error) throw new Error(data.error?.message || 'Agent completion failed');
+      const choice = data.choices?.[0];
+      if (!choice?.message || choice.message.role !== 'assistant') throw new Error('모델 응답 형식이 올바르지 않습니다.');
+      const count = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+      const prompt = count(data.usage?.prompt_tokens);
+      const processed = count(data.timings?.prompt_n);
+      const cached = count(data.timings?.cache_n);
+      const outputTokens = count(data.usage?.completion_tokens) ?? count(data.timings?.predicted_n);
+      const decodeSpeed = count(data.timings?.predicted_per_second);
+      const decodeMs = count(data.timings?.predicted_ms);
+      const seconds = (performance.now() - started) / 1000;
+      onStats?.({
+        promptTokens: prompt ?? (processed === null ? null : processed + (cached ?? 0)),
+        outputTokens,
+        tokensPerSecond: decodeSpeed ?? (outputTokens !== null && decodeMs !== null && decodeMs > 0 ? outputTokens / (decodeMs / 1000) : outputTokens !== null && seconds > 0 ? outputTokens / seconds : null),
+        speedSource: decodeSpeed !== null || (decodeMs !== null && decodeMs > 0) ? 'decode' : 'request',
+      });
+      if (prompt !== null && prompt > 0) {
+        ratio = Math.max(ratio, prompt / agentPromptTokens(fitted.messages, tools) * 1.1);
+        this._agentPromptRatios.set(model, ratio);
+      }
+      if (choice.finish_reason === 'length' && attempt < 2 && output < ceiling) {
+        output = Math.min(ceiling, output * 2);
+        onAdjustment?.(`응답 길이 제한 감지 · 출력 한도를 ${output.toLocaleString()}토큰으로 늘려 재요청합니다.`);
+        continue;
+      }
+      if (!['stop', 'tool_calls'].includes(choice.finish_reason)) throw new Error(`모델 응답이 완료되지 않았습니다 (${choice.finish_reason}). 컨텍스트 자동 조절 후에도 응답이 잘려 도구를 실행하지 않았습니다. 작업을 나누거나 모델 컨텍스트를 늘리세요.`);
+      return { message: choice.message, finishReason: choice.finish_reason };
+    }
+    throw new Error('모델 응답 재시도 한도에 도달했습니다.');
   }
 
   async chatCompletionOnce(

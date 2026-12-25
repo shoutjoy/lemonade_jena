@@ -21,6 +21,8 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const native = Boolean(window.__TAURI_INTERNALS__);
   const [model, setModel] = useState('Qwen3.5-4B-GGUF');
   const [task, setTask] = useState('');
+  const [modelOpen, setModelOpen] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<QueuedTask[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
@@ -318,22 +320,24 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </details>
     </div>
     <div className="coding-agent__composer">
-
-
-      <details className="coding-agent__model-fold"><summary>작업 모델 · {model || "모델 선택"}</summary>
+      <div className="coding-agent__composer-tools">
+        <button type="button" className="btn btn--ghost" aria-expanded={modelOpen} aria-controls="coding-agent-model-panel" title={`작업 모델: ${model || '모델 선택'}`} onClick={() => setModelOpen(open => !open)}><span aria-hidden="true">{modelOpen ? '▾' : '▸'}</span> 작업 모델</button>
+        <button type="button" className="btn btn--ghost" aria-expanded={taskOpen} aria-controls="coding-agent-task-panel" onClick={() => setTaskOpen(open => !open)}><span aria-hidden="true">{taskOpen ? '▾' : '▸'}</span> 작업 지시</button>
+      </div>
+      <div id="coding-agent-model-panel" className="coding-agent__model-fold" hidden={!modelOpen}>
       <div className="coding-agent__model coding-agent__model--composer">      <label htmlFor="coding-agent-model">작업 모델</label>
       <select id="coding-agent-model" value={model} disabled={busy} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
         <option value="">다운로드한 대화 모델 선택</option>
         {choices.map(name => <option value={name} key={name}>{name}</option>)}
       </select>
       </div>
-      </details>
+      </div>
     <form onSubmit={event => { event.preventDefault(); void start(false); }}>
-      <details className="coding-agent__task-fold"><summary>작업 지시</summary>
+      <div id="coding-agent-task-panel" className="coding-agent__task-fold" hidden={!taskOpen}>
       <div className="coding-agent__quick" aria-label="빠른 작업 지시">
         {[['오류 수정', '오류 원인을 찾고 관련 코드를 수정해줘.'], ['리팩터링', '기존 동작을 유지하면서 코드를 읽기 쉽게 리팩터링해줘.'], ['테스트 추가', '현재 동작을 확인하는 테스트를 추가해줘.'], ['주석·문서', '이 코드의 사용법과 필요한 설명을 정리해줘.']].map(([label, text]) => <button key={label} type="button" className="btn btn--ghost" onClick={() => quickTask(text)}>{label}</button>)}
       </div>
-      </details>
+      </div>
       <label className="coding-agent__input-label" htmlFor="coding-agent-task">작업 명령</label>
       <div className={`coding-agent__command${busy ? ' coding-agent__command--busy' : ''}`} aria-busy={busy}>
       <textarea id="coding-agent-task" ref={inputRef} value={task} onChange={event => setTask(event.target.value)} placeholder={busy ? "다음 작업을 입력하고 Ctrl+Enter로 대기열에 추가하세요." : "예: 지정한 파일의 오류를 수정해줘. Ctrl+Enter로 실행합니다."} rows={3} />

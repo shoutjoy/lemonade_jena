@@ -83,7 +83,9 @@
 @media (max-width: 760px) { .coding-agent__model--composer { top: -12px; } }
 
 .coding-agent__model-fold, .coding-agent__task-fold { border: 1px solid var(--border, #666); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
-.coding-agent__model-fold > summary, .coding-agent__task-fold > summary { font-size: 14px; font-weight: 600; }
+.coding-agent__composer-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.coding-agent__composer-tools .btn { padding: 5px 9px; font-size: 12px; border-radius: 7px; display: inline-flex; align-items: center; gap: 5px; }
+.coding-agent__composer-tools .btn[aria-expanded="true"] { border-color: var(--agent-blue); background: color-mix(in srgb, var(--agent-blue) 20%, var(--bg-secondary, #242424)); }
 .coding-agent__model-fold .coding-agent__model--composer { position: static; border: 0; margin: 10px 0 0; padding: 0; background: transparent; }
 .coding-agent__task-fold form { margin-top: 12px; }
 

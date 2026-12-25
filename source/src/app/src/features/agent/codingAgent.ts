@@ -65,9 +65,8 @@ async function runSelectedAgent(options: Options, selection: CodeSelection): Pro
   let failures = 0;
   for (let turn = 0; turn < 12; turn++) {
     check(signal);
-    if (JSON.stringify(messages).length > 20000) throw new Error('선택 영역 작업의 컨텍스트 한도를 초과했습니다. 작은 영역으로 다시 지정하세요.');
     onEvent({ kind: 'status', text: `선택 영역 ${selection.name} · ${turn + 1}/12단계` });
-    const { message } = await api.agentCompletion(model, messages, tools, signal, onStats);
+    const { message } = await api.agentCompletion(model, messages, tools, signal, onStats, text => onEvent({ kind: 'status', text }));
     check(signal);
     const calls = callsOf(message);
     if (typeof message.content === 'string' && message.content.trim()) onEvent({ kind: 'message', text: message.content });
@@ -195,9 +194,8 @@ export async function runCodingAgent(options: Options): Promise<void> {
   };
   for (let turn = 0; turn < 24; turn++) {
     check(signal);
-    if (JSON.stringify(messages).length > 20000) throw new Error('작업 컨텍스트 한도를 초과했습니다. 저장된 변경을 확인하고 더 작은 작업으로 이어가세요.');
     onEvent({ kind: 'status', text: `작업 단계 ${turn + 1}/24` });
-    const { message } = await api.agentCompletion(model, messages, tools, signal, onStats);
+    const { message } = await api.agentCompletion(model, messages, tools, signal, onStats, text => onEvent({ kind: 'status', text }));
     check(signal);
     const calls = callsOf(message);
     if (typeof message.content === 'string' && message.content.trim()) onEvent({ kind: 'message', text: message.content });

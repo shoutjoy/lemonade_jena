@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js';
 import FilePathMenu, { projectLocation, type FilePathTarget } from './FilePathMenu';
 import ProjectFileTree from './ProjectFileTree';
+import MarkdownMessage from './MarkdownMessage';
 import { compressSelection, DOCUMENT_EDIT, IMPORT_CODE_SELECTION, IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, REPLACE_CODE_SELECTION, type CodeSelection, type CodeReplacement, type DocumentEdit } from '../features/chatHistory/codeSelection';
 import { validateFiles, saveGeneratedFile, type GeneratedFile } from '../features/chatHistory/generatedFiles';
 import { fileLanguage, htmlPreview, OPEN_CODE_WORKSPACE, PROJECT_FILE_DISCUSSION, AGENT_FILE_TARGET, REQUEST_AGENT_FILE, type OpenCodeRequest } from '../features/chatHistory/codeWorkspace';
@@ -77,6 +78,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const locked = disabled || busy || streamingTab !== null;
   const native = Boolean(window.__TAURI_INTERNALS__);
   const isHtml = Boolean(tab && /\.html?$/i.test(tab.name));
+  const isMarkdown = Boolean(tab && /\.(md|markdown)$/i.test(tab.name));
   const canWriteProject = Boolean(tab?.project && tab.project.id === project?.id);
 
   const rememberPosition = () => {
@@ -434,6 +436,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'code'} onClick={() => setMode('code')}>코드 보기</button>
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'edit'} disabled={locked} onClick={() => setMode('edit')}>편집</button>
             {isHtml && <button type="button" className="btn btn--ghost" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>HTML 미리보기</button>}
+            {isMarkdown && <button type="button" className="btn btn--ghost" aria-label="PV · Markdown 미리보기" title="Markdown 문서를 렌더링해서 봅니다" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>PV</button>}
             <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(save)}>{canWriteProject ? '파일 저장' : '다운로드로 저장'} (Ctrl+S)</button>
             <button type="button" className="btn btn--ghost" disabled={locked || mode === 'preview'} title="선택 영역을 압축 첨부합니다. 선택이 없으면 현재 파일을 가져옵니다. 최대 12,000자." onMouseDown={event => event.preventDefault()} onClick={() => void run(importSelection)}>선택 가져오기 (Ctrl+L)</button>
             {canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked} title="현재 내용을 저장하고 AI가 직접 수정할 파일로 지정합니다" onClick={() => void run(designateFile)}>에이전트 파일 지정</button>}
@@ -443,7 +446,9 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
               void run(async () => { const content = await readProjectFile(tab.project!, tab.name); setTabs(current => current.map(file => file.id === tab.id ? { ...file, content, original: content } : file)); setStatus('디스크에서 다시 읽었습니다.'); });
             }}>다시 읽기</button>}
           </div>
-          {mode === 'preview' && isHtml ? <div className="code-workspace__preview">
+          {mode === 'preview' && isMarkdown ? <div className="code-workspace__markdown-preview" role="region" aria-label={`${tab.name} Markdown 미리보기`} tabIndex={0}>
+            {tab.content.trim() ? <MarkdownMessage content={tab.content} /> : <p className="code-workspace__markdown-empty">빈 Markdown 문서입니다. 편집에서 내용을 입력하세요.</p>}
+          </div> : mode === 'preview' && isHtml ? <div className="code-workspace__preview">
             <p>HTML 구조와 CSS 스타일을 격리해 미리봅니다. JavaScript·서버 코드를 실행하려면 별도 실행 환경이 필요합니다.</p>
             {previewWarnings.length > 0 && <details><summary>불러오지 못한 참조 파일 ({previewWarnings.length})</summary><ul>{previewWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
             <iframe key={preview} title={`${tab.name} HTML 미리보기`} sandbox="" srcDoc={preview} />

@@ -54,6 +54,10 @@
 .code-workspace__preview p { margin: 0; color: var(--text-secondary); }
 .code-workspace__preview details { max-height: 100px; overflow: auto; }
 .code-workspace__preview iframe { width: 100%; flex: 1; min-height: 150px; border: 1px solid var(--border); background: white; }
+.code-workspace__markdown-preview { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 20px 24px; background: var(--surface-base); color: var(--text-primary); overflow-wrap: anywhere; }
+.code-workspace__markdown-preview .message__content { max-width: 960px; margin: 0 auto; }
+.code-workspace__markdown-preview img { max-width: 100%; height: auto; }
+.code-workspace__markdown-empty { color: var(--text-secondary); }
 .code-workspace__empty { margin: auto; max-width: 540px; padding: 25px; color: var(--text-secondary); line-height: 1.7; }
 @media(max-width:1050px) { .code-workspace aside { width: 155px; padding: 8px; } .code-workspace__toolbar { max-height: 150px; overflow: auto; } }
 @media(max-width:760px) { .coding-shell { flex-direction: column; } .code-workspace { max-width: 100%; width: 100%; min-width: 0; flex-basis: 55% !important; } .code-workspace.is-editor-collapsed { max-width: 100%; min-height: 140px; } .coding-shell > .view-container { min-height: 240px; } }

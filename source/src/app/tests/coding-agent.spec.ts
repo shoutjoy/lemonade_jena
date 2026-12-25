@@ -52,7 +52,7 @@ test('Agent navigation explains browser limitation and requires a native project
   await expect(page).toHaveURL(/#\/agent$/);
   await expect(page.getByRole('heading', { name: '코딩 에이전트', exact: true })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Lemonade 데스크톱 앱');
-  await page.locator('.coding-agent__task-fold > summary').click();
+  await page.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(page.getByRole('button', { name: '작업 실행', exact: true })).toBeDisabled();
 });
 
@@ -80,8 +80,8 @@ test('Agent restricts the designated file and provides read-only review and quic
   });
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
-  await agent.locator('.coding-agent__model-fold > summary').click();
-  await agent.locator('.coding-agent__task-fold > summary').click();
+  await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
+  await agent.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
   await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
@@ -124,8 +124,8 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   });
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
-  await agent.locator('.coding-agent__model-fold > summary').click();
-  await agent.locator('.coding-agent__task-fold > summary').click();
+  await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
+  await agent.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
   await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
@@ -205,8 +205,8 @@ test('native Agent probes tools, changes real project through host, approves com
 
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
-  await agent.locator('.coding-agent__model-fold > summary').click();
-  await agent.locator('.coding-agent__task-fold > summary').click();
+  await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
+  await agent.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
   await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
@@ -262,14 +262,14 @@ test('Agent defaults to Qwen3.5-4B-GGUF beside the request input', async ({ page
   } }));
   await page.goto('/#/agent');
   const composer = page.locator('.coding-agent__composer');
-  await expect(composer.locator('.coding-agent__model-fold')).not.toHaveAttribute('open', '');
-  await expect(composer.locator('.coding-agent__task-fold')).not.toHaveAttribute('open', '');
+  await expect(composer.locator('button[aria-controls="coding-agent-model-panel"]')).toHaveAttribute('aria-expanded', 'false');
+  await expect(composer.locator('button[aria-controls="coding-agent-task-panel"]')).toHaveAttribute('aria-expanded', 'false');
   await expect(composer.locator('#coding-agent-task')).toBeVisible();
   await expect(composer.getByRole('button', { name: '작업 실행', exact: true })).toBeVisible();
   await expect(page.locator('.coding-agent__scroll .coding-agent__target-actions')).toBeVisible();
   await expect(composer.locator('.coding-agent__target-actions')).toHaveCount(0);
-  await composer.locator('.coding-agent__model-fold > summary').click();
-  await composer.locator('.coding-agent__task-fold > summary').click();
+  await composer.locator('button[aria-controls="coding-agent-model-panel"]').click();
+  await composer.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(composer.locator('#coding-agent-model')).toHaveValue(model);
   await composer.locator('#coding-agent-task').fill('Review app.js');
   await expect(composer.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
@@ -283,8 +283,8 @@ test('Model settings remain available in settings and while the composer is scro
   await mockModel(page);
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
-  await agent.locator('.coding-agent__model-fold > summary').click();
-  await agent.locator('.coding-agent__task-fold > summary').click();
+  await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
+  await agent.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await agent.locator('.coding-agent__settings > summary').click();
   await expect(agent.locator('#coding-agent-settings-model')).toBeVisible();
   await expect(agent.locator('#coding-agent-settings-model')).toHaveValue(model);
