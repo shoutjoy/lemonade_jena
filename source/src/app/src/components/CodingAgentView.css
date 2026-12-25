@@ -115,3 +115,7 @@
 .coding-agent__submitted-task--done { border-left-color: #34d399; }
 .coding-agent__submitted-task--error { border-left-color: #f87171; }
 .coding-agent__submitted-task--waiting { border-left-color: #a78bfa; }
+
+.coding-agent__modes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.coding-agent__modes .btn[aria-pressed="true"] { background: #2563eb; border-color: #2563eb; color: #fff; }
+.coding-agent__connection { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; color: var(--text-secondary, #aaa); margin: 6px 0 12px; }

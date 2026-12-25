@@ -101,13 +101,14 @@ assert.equal(partial.completionTokens, null, 'unknown answer tokens must not sil
 
 // Wiring and placement: the button belongs directly before Effective Settings.
 const chat = fs.readFileSync(path.join(root, 'src/components/ChatView.tsx'), 'utf8');
-assert.match(chat, /<ContextMeter[\s\S]{0,200}model=\{currentLoadedModel\}[\s\S]{0,200}usage=\{displayedContextUsage\}[\s\S]{0,450}\/>[\s\S]{0,90}\{canShowEffectiveSettings && \(/);
+assert.match(chat, /<ContextMeter[\s\S]{0,200}model=\{cloudProfile \? null : currentLoadedModel\}[\s\S]{0,200}usage=\{displayedContextUsage\}[\s\S]{0,450}\/>[\s\S]{0,90}\{canShowEffectiveSettings && \(/);
 assert.match(chat, /message\.model\?\.name\?\.toLowerCase\(\) === currentModel\.toLowerCase\(\)/);
 const hook = fs.readFileSync(path.join(root, 'src/hooks/useChatStreaming.ts'), 'utf8');
-assert.match(hook, /api\.chatCompletion\([\s\S]{0,190}includeUsage: true/);
+assert.match(hook, /complete\(model, requestMessages,[\s\S]{0,190}includeUsage: true/);
 const api = fs.readFileSync(path.join(root, 'src/api.ts'), 'utf8');
 assert.match(api, /collectChatTokenCounts\(tokenCounts, chunk\)/);
 assert.match(api, /body\.stream_options = \{ \.\.\.options, include_usage: true \}/);
+assert.match(chat, /contextTokens=\{cloudProfile\?\.contextTokens\}/);
 const css = fs.readFileSync(path.join(root, 'src/components/ContextMeter.css'), 'utf8');
 assert.match(css, /\.composer__tools-toggle\.composer__context-trigger\s*\{[^}]*width: 30px;[^}]*height: 30px;/);
 

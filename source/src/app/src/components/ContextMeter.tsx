@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import './ContextMeter.css';
 
 interface ContextMeterProps {
+  contextTokens?: number;
   model: LoadedModel | null;
   modelInfo?: ModelInfo | null;
   usage: ChatContextUsage | null;
@@ -24,7 +25,7 @@ interface Part { id: PartId; label: string; tokens: number; estimated: boolean }
 
 /** One 30px circular button, directly before Effective Settings. */
 const ContextMeter: React.FC<ContextMeterProps> = ({
-  model, modelInfo, usage, history = [], previousUsage = null, pendingImageCount = 0,
+  model, modelInfo, usage, history = [], previousUsage = null, pendingImageCount = 0, contextTokens,
   mcpEnabled = false, mcpServerIds = [], mcpToolNames = null,
 }) => {
   const { t } = useI18n();
@@ -40,14 +41,15 @@ const ContextMeter: React.FC<ContextMeterProps> = ({
   // Use the effective *runtime* context, not the GGUF's trained maximum.
   useEffect(() => {
     let cancelled = false;
-    setWindowTokens(null);
+    setWindowTokens(contextTokens ?? null);
+    if (contextTokens != null) return;
     if (model) {
       void api.loadedModelContextSize(model).then(size => {
         if (!cancelled) setWindowTokens(effectiveSlotContextSize(size, model.recipe, model.launch_command));
       }).catch(() => { if (!cancelled) setWindowTokens(null); });
     }
     return () => { cancelled = true; };
-  }, [model?.model_name, model?.pid, model?.recipe_options?.ctx_size, model?.recipe, model?.launch_command?.join(' ')]);
+  }, [contextTokens, model?.model_name, model?.pid, model?.recipe_options?.ctx_size, model?.recipe, model?.launch_command?.join(' ')]);
 
   const systemPrompt = typeof modelInfo?.system_prompt === 'string' ? modelInfo.system_prompt : '';
   const selectionKey = `${mcpEnabled}:${mcpServerIds.join(',')}:${mcpToolNames?.join(',') ?? '*'}`;

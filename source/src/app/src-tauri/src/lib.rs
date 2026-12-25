@@ -5,6 +5,7 @@
 pub mod beacon;
 pub mod commands;
 mod research;
+mod cloud_ai;
 mod project;
 mod mcp_client;
 pub mod events;
@@ -92,6 +93,7 @@ pub fn run() {
 
     builder
         .manage(project::Projects::default())
+        .manage(cloud_ai::CloudRequests::default())
         .manage(mcp_client::McpHost::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -197,6 +199,8 @@ pub fn run() {
             project::cancel_project_command,
             mcp_client::mcp_client_action,
             research::search_research,
+            cloud_ai::cloud_ai_request,
+            cloud_ai::cancel_cloud_ai_request,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

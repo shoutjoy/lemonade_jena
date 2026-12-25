@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelInfo, AgentStats } from '../api';
+import { captureCloudConfig, CLOUD_SETTINGS_EVENT, type CloudSnapshot } from '../features/cloudAI/cloudAI';
 import { capabilityFromModelInfo } from '../modelCapabilities';
 import { probeAgentModel, runCodingAgent, type AgentEvent, type AgentMode } from '../features/agent/codingAgent';
 import { activeProjectFile, listProjectFiles, PROJECT_FILES_CHANGED, useProject, type Project } from '../features/chatHistory/projectWorkspace';
@@ -12,7 +13,7 @@ import { Icon } from './Icon';
 import './CodingAgentView.css';
 
 type Props = { isVisible: boolean; currentModel: string | null; serverModels: ModelInfo[]; onBusyChange: (busy: boolean) => void };
-type QueuedTask = { id: string; task: string; model: string; project: Project | null; targetFile: string; selection?: CodeSelection; mode: AgentMode; allowCommands: boolean; status: 'waiting' | 'running' | 'done' | 'stopped' | 'error' | 'cancelled' };
+type QueuedTask = { cloud: CloudSnapshot | null; id: string; task: string; model: string; project: Project | null; targetFile: string; selection?: CodeSelection; mode: AgentMode; allowCommands: boolean; status: 'waiting' | 'running' | 'done' | 'stopped' | 'error' | 'cancelled' };
 const taskStatus = { waiting: '대기', running: '실행 중', done: '완료', stopped: '중지', error: '오류', cancelled: '취소' };
 type PendingCommand = { projectPath?: string; command: string; resolve: (approved: boolean) => void };
 
@@ -45,6 +46,14 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const [selection, setSelection] = useState<CodeSelection>();
   const [selectionPreview, setSelectionPreview] = useState('');
   const [mode, setMode] = useState<AgentMode>('edit');
+  const [, refreshCloud] = useState(0);
+  useEffect(() => {
+    const refresh = () => refreshCloud(value => value + 1);
+    window.addEventListener(CLOUD_SETTINGS_EVENT, refresh);
+    return () => window.removeEventListener(CLOUD_SETTINGS_EVENT, refresh);
+  }, []);
+  const cloud = captureCloudConfig(mode === 'edit' ? 'agent' : 'plan');
+  const effectiveModel = cloud?.profile.model || model;
   const [allowCommands, setAllowCommands] = useState(true);
   const [notice, setNotice] = useState('');
   const [runInfo, setRunInfo] = useState<{ model: string; scope: string; task: string }>();
@@ -57,7 +66,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const candidates = useMemo(() => serverModels.filter(item => capabilityFromModelInfo(item) === 'chat' && (item.downloaded === true || item.id === currentModel || item.id === model)), [serverModels, currentModel, model]);
   const choices = [...new Set([model, currentModel || '', ...candidates.map(item => item.id)].filter(Boolean))];
   const changes = events.filter(event => event.kind === 'change');
-  const canRun = native && Boolean(model && (project || selection) && task.trim());
+  const canRun = native && Boolean(effectiveModel && (project || selection) && task.trim());
   const waiting = jobs.filter(job => job.status === 'waiting');
 
   useEffect(() => {
@@ -139,9 +148,9 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const execute = async (job?: QueuedTask) => {
     if (controller.current) return;
     const checkOnly = !job;
-    const config = job || { model, project, targetFile, selection, mode, allowCommands };
+    const config = job || { model: effectiveModel, cloud, project, targetFile, selection, mode, allowCommands };
     const submittedTask = job?.task || '';
-    const { model: runModel, project: runProject, targetFile: runTarget, selection: runSelection, mode: runMode, allowCommands: runCommands } = config;
+    const { model: runModel, project: runProject, targetFile: runTarget, selection: runSelection, mode: runMode, allowCommands: runCommands, cloud: runCloud } = config;
     if (job) setJobs(previous => previous.map(item => item.id === job.id ? { ...item, status: 'running' } : item));
     const active = new AbortController();
     controller.current = active;
@@ -157,10 +166,10 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     try {
       if (checkOnly) {
         setProbe('실제 모델의 구조화된 도구 호출과 결과 처리를 검사하고 있습니다…');
-        const detail = await probeAgentModel(runModel, active.signal, updateStats);
+        const detail = await probeAgentModel(runModel, active.signal, updateStats, runCloud);
         if (!active.signal.aborted) setProbe(detail);
       } else {
-        await runCodingAgent({ model: runModel, project: runProject, task: submittedTask, targetFile: runTarget || undefined, selection: runSelection, mode: runMode, allowCommands: runCommands, signal: active.signal, onEvent: append, onStats: updateStats,
+        await runCodingAgent({ cloud: runCloud, model: runModel, project: runProject, task: submittedTask, targetFile: runTarget || undefined, selection: runSelection, mode: runMode, allowCommands: runCommands, signal: active.signal, onEvent: append, onStats: updateStats,
           approveCommand: command => new Promise<boolean>(resolve => {
             if (active.signal.aborted || !mounted.current) { resolve(false); return; }
             const item = { command, resolve, projectPath: runProject?.path };
@@ -187,11 +196,11 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     }
   };
   const start = (checkOnly: boolean) => {
-    if (checkOnly) { if (native && model && !controller.current) void execute(); return; }
+    if (checkOnly) { if (native && effectiveModel && !controller.current) void execute(); return; }
     const submittedTask = (inputRef.current?.value ?? task).trim();
-    if (!native || !model || !(project || selection) || !submittedTask) return;
+    if (!native || !effectiveModel || !(project || selection) || !submittedTask) return;
     if (!controller.current && waiting.length === 0) setQueuePaused(false);
-    setJobs(previous => [...previous, { id: crypto.randomUUID(), task: submittedTask, model, project, targetFile, selection, mode, allowCommands, status: 'waiting' }]);
+    setJobs(previous => [...previous, { id: crypto.randomUUID(), task: submittedTask, model: effectiveModel, cloud, project, targetFile, selection, mode, allowCommands, status: 'waiting' }]);
     setTask('');
     if (inputRef.current) { inputRef.current.value = ''; inputRef.current.focus(); }
   };
@@ -277,12 +286,12 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </section>
     <div className="coding-agent__model">
       <label htmlFor="coding-agent-settings-model">작업 모델</label>
-      <select id="coding-agent-settings-model" value={model} disabled={busy} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
+      <select id="coding-agent-settings-model" value={model} disabled={busy || Boolean(cloud)} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
         <option value="">다운로드한 대화 모델 선택</option>
         {choices.map(name => <option value={name} key={name}>{name}</option>)}
       </select>
 
-      <button className="btn btn--ghost" type="button" disabled={!native || busy || !model} onClick={() => void start(true)}>모델 도구 호출 검사</button>
+      <button className="btn btn--ghost" type="button" disabled={!native || busy || !effectiveModel} onClick={() => void start(true)}>모델 도구 호출 검사</button>
       <p role="status">{probe}</p>
       <small>도구 호출 검사는 실행 호환성을 확인합니다. 코드 품질과 복잡한 작업 수행 능력까지 보장하지는 않습니다.</small>
     </div>
@@ -320,13 +329,17 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </details>
     </div>
     <div className="coding-agent__composer">
+      <div className="coding-agent__modes" role="group" aria-label="작업 모드">
+        {([['edit', 'Agent · 구현'], ['plan', 'Plan · 계획'], ['review', '코드 분석']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={mode === value} disabled={busy} onClick={() => setMode(value)}>{label}</button>)}
+      </div>
+      <p className="coding-agent__connection" role="status">{cloud ? `Cloud AI · ${cloud.profile.name} · ${effectiveModel} · 컨텍스트 ${cloud.profile.contextTokens.toLocaleString()} tok · 출력 ${cloud.profile.maxOutputTokens.toLocaleString()} tok` : `로컬 모델 · ${model || '선택 필요'}`} · {mode === 'edit' ? '프로젝트 구현·수정' : '읽기 전용 · 파일 분석과 계획'}</p>
       <div className="coding-agent__composer-tools">
-        <button type="button" className="btn btn--ghost" aria-expanded={modelOpen} aria-controls="coding-agent-model-panel" title={`작업 모델: ${model || '모델 선택'}`} onClick={() => setModelOpen(open => !open)}><span aria-hidden="true">{modelOpen ? '▾' : '▸'}</span> 작업 모델</button>
+        <button type="button" className="btn btn--ghost" aria-expanded={modelOpen} aria-controls="coding-agent-model-panel" title={`작업 모델: ${effectiveModel || '모델 선택'}`} onClick={() => setModelOpen(open => !open)}><span aria-hidden="true">{modelOpen ? '▾' : '▸'}</span> 작업 모델</button>
         <button type="button" className="btn btn--ghost" aria-expanded={taskOpen} aria-controls="coding-agent-task-panel" onClick={() => setTaskOpen(open => !open)}><span aria-hidden="true">{taskOpen ? '▾' : '▸'}</span> 작업 지시</button>
       </div>
       <div id="coding-agent-model-panel" className="coding-agent__model-fold" hidden={!modelOpen}>
       <div className="coding-agent__model coding-agent__model--composer">      <label htmlFor="coding-agent-model">작업 모델</label>
-      <select id="coding-agent-model" value={model} disabled={busy} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
+      <select id="coding-agent-model" value={model} disabled={busy || Boolean(cloud)} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
         <option value="">다운로드한 대화 모델 선택</option>
         {choices.map(name => <option value={name} key={name}>{name}</option>)}
       </select>
@@ -347,7 +360,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <span>Context · {stats?.promptTokens == null ? stats ? '미제공' : busy ? '측정 중' : '—' : `${stats.promptTokens.toLocaleString()} tok`}</span>
         <span>출력 · {stats?.outputTokens == null ? stats ? '미제공' : '—' : `${stats.outputTokens.toLocaleString()} tok`}</span>
         <span>{stats?.speedSource === 'request' ? '요청 평균' : '생성 속도'} · {stats?.tokensPerSecond == null ? stats ? '미제공' : busy ? '측정 중' : '—' : `${stats.tokensPerSecond.toFixed(1)} tok/s`}</span>
-        <small>각 모델 응답 완료 시 갱신 · Context는 최근 요청의 입력 토큰 수</small>
+        <small>각 모델 응답 완료 시 갱신 · Context는 최근 요청의 입력 토큰 수 · 한도는 Cloud AI setting에서 조절</small>
       </div>
       <div className="coding-agent__actions">
         <button className="btn btn--primary" type="submit" aria-label={busy || (queuePaused && waiting.length > 0) ? "대기열에 추가" : "작업 실행"} aria-keyshortcuts="Control+Enter Meta+Enter" disabled={!canRun}><Icon name="play" size={15} /> {busy || (queuePaused && waiting.length > 0) ? "대기열에 추가" : "작업 실행"} (Ctrl+Enter)</button>

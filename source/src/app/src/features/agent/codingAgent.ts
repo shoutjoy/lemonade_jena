@@ -1,4 +1,5 @@
 import { api, type ChatMessage, type AgentStats } from '../../api';
+import { requestCloudCompletion, type CloudSnapshot } from '../cloudAI/cloudAI';
 import { buildFileRuntime } from '../../tools/fileTools';
 import { createSelectionAgent } from '../../tools/selectionAgent';
 import { codeSelectionPrompt, selectionText, type CodeSelection } from '../chatHistory/codeSelection';
@@ -8,8 +9,12 @@ import { listProjectFiles, readProjectFile, writeProjectFiles, type Project, typ
 export type AgentEvent = { kind: 'status' | 'message' | 'tool' | 'change' | 'error'; text: string; name?: string; before?: string; after?: string; selection?: CodeSelection; undoSelection?: CodeSelection };
 export type AgentMode = 'edit' | 'review' | 'plan';
 type Call = NonNullable<ChatMessage['tool_calls']>[number];
-type Options = { onStats?: (stats: AgentStats) => void; model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };
+type Options = { cloud?: CloudSnapshot | null; onStats?: (stats: AgentStats) => void; model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };
 const check = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError'); };
+
+function complete(model: string, messages: ChatMessage[], tools: Record<string, unknown>[], signal: AbortSignal, onStats?: (stats: AgentStats) => void, onAdjustment?: (text: string) => void, cloud?: CloudSnapshot | null) {
+  return cloud ? requestCloudCompletion(cloud, messages, signal, tools, onStats) : api.agentCompletion(model, messages, tools, signal, onStats, onAdjustment);
+}
 
 function callsOf(message: ChatMessage): Call[] {
   const calls = message.tool_calls || [];
@@ -24,7 +29,7 @@ function callsOf(message: ChatMessage): Call[] {
   return calls;
 }
 
-export async function probeAgentModel(model: string, signal: AbortSignal, onStats?: (stats: AgentStats) => void): Promise<string> {
+export async function probeAgentModel(model: string, signal: AbortSignal, onStats?: (stats: AgentStats) => void, cloud?: CloudSnapshot | null): Promise<string> {
   check(signal);
   const challenge = crypto.randomUUID();
   const tools = [{ type: 'function', function: { name: 'agent_capability_check', description: 'Return the supplied challenge unchanged.', parameters: { type: 'object', properties: { challenge: { type: 'string' } }, required: ['challenge'], additionalProperties: false } } }];
@@ -32,7 +37,7 @@ export async function probeAgentModel(model: string, signal: AbortSignal, onStat
     { role: 'system', content: 'Call agent_capability_check with the user challenge using a structured tool call. After the tool returns, reply only with the receipt from its result. Do not print tool JSON as text.' },
     { role: 'user', content: challenge },
   ];
-  const first = await api.agentCompletion(model, messages, tools, signal, onStats);
+  const first = await complete(model, messages, tools, signal, onStats, undefined, cloud);
   check(signal);
   const calls = callsOf(first.message);
   if (calls.length !== 1 || calls[0].function.name !== 'agent_capability_check' || JSON.parse(calls[0].function.arguments).challenge !== challenge) {
@@ -40,7 +45,7 @@ export async function probeAgentModel(model: string, signal: AbortSignal, onStat
   }
   const receipt = `verified-${crypto.randomUUID()}`;
   messages.push(first.message, { role: 'tool', tool_call_id: calls[0].id, content: JSON.stringify({ receipt }) });
-  const second = await api.agentCompletion(model, messages, tools, signal, onStats);
+  const second = await complete(model, messages, tools, signal, onStats, undefined, cloud);
   check(signal);
   if (callsOf(second.message).length || typeof second.message.content !== 'string'
     || !second.message.content.includes(receipt) || second.message.content.length > receipt.length + 80) throw new Error('도구 결과를 읽고 이어서 응답하는 검사에 실패했습니다. 다른 도구 호출 지원 모델 또는 백엔드를 선택하세요.');
@@ -66,7 +71,7 @@ async function runSelectedAgent(options: Options, selection: CodeSelection): Pro
   for (let turn = 0; turn < 12; turn++) {
     check(signal);
     onEvent({ kind: 'status', text: `선택 영역 ${selection.name} · ${turn + 1}/12단계` });
-    const { message } = await api.agentCompletion(model, messages, tools, signal, onStats, text => onEvent({ kind: 'status', text }));
+    const { message } = await complete(model, messages, tools, signal, onStats, text => onEvent({ kind: 'status', text }), options.cloud);
     check(signal);
     const calls = callsOf(message);
     if (typeof message.content === 'string' && message.content.trim()) onEvent({ kind: 'message', text: message.content });
@@ -105,7 +110,7 @@ export async function runCodingAgent(options: Options): Promise<void> {
   if (selection) await createSelectionAgent(selection).verify();
   if (!project && !selection) throw new Error('프로젝트 폴더 또는 편집기 선택 영역을 지정하세요.');
   onEvent({ kind: 'status', text: '모델의 실제 도구 호출과 후속 응답을 검사합니다.' });
-  onEvent({ kind: 'status', text: await probeAgentModel(model, signal, onStats) });
+  onEvent({ kind: 'status', text: await probeAgentModel(model, signal, onStats, options.cloud) });
   if (selection) return runSelectedAgent(options, selection);
   if (!project) throw new Error('프로젝트 폴더를 선택하세요.');
   const targetFile = options.targetFile ? validateFiles([{ name: options.targetFile, content: '' }])[0].name : undefined;
@@ -156,7 +161,8 @@ export async function runCodingAgent(options: Options): Promise<void> {
     }
     if (name === 'read_project_file') {
       const content = await readProjectFile(project, args.name);
-      if (content.length > 12000) throw new Error('에이전트 컨텍스트 한도(파일당 12,000자)를 초과했습니다. 파일을 나누어 주세요.');
+      const fileLimit = options.cloud ? Math.max(1000, Math.min(1000000, Math.floor((options.cloud.profile.contextTokens - options.cloud.profile.maxOutputTokens - 2048) * 0.6))) : 12000;
+      if (content.length > fileLimit) throw new Error(`에이전트 파일 읽기 한도(${fileLimit.toLocaleString()}자)를 초과했습니다. Cloud AI setting의 컨텍스트를 늘리거나 파일을 나누어 주세요.`);
       snapshots.set(args.name, content);
       knownFiles.add(args.name);
       return JSON.stringify({ name: args.name, content });
@@ -195,14 +201,14 @@ export async function runCodingAgent(options: Options): Promise<void> {
   for (let turn = 0; turn < 24; turn++) {
     check(signal);
     onEvent({ kind: 'status', text: `작업 단계 ${turn + 1}/24` });
-    const { message } = await api.agentCompletion(model, messages, tools, signal, onStats, text => onEvent({ kind: 'status', text }));
+    const { message } = await complete(model, messages, tools, signal, onStats, text => onEvent({ kind: 'status', text }), options.cloud);
     check(signal);
     const calls = callsOf(message);
     if (typeof message.content === 'string' && message.content.trim()) onEvent({ kind: 'message', text: message.content });
     messages.push(message);
     if (!calls.length) {
-      if (!actions) throw new Error('모델이 도구를 실행하지 않고 응답했습니다. 실제 파일 작업은 수행되지 않았습니다.');
-      onEvent({ kind: 'status', text: '에이전트 실행 종료. 변경 파일과 검증 결과를 확인하세요.' });
+      if (!actions && !readOnly) throw new Error('모델이 도구를 실행하지 않고 응답했습니다. 실제 파일 작업은 수행되지 않았습니다.');
+      onEvent({ kind: 'status', text: readOnly ? '읽기 전용 분석 완료. 파일과 명령은 변경·실행하지 않았습니다.' : '에이전트 실행 종료. 변경 파일과 검증 결과를 확인하세요.' });
       return;
     }
     for (const call of calls) {

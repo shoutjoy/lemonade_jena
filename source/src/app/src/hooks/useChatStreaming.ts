@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import type { ChatMessage, LiveStreamStats, ChatCompletionStats } from '../api';
+import type { ChatMessage, LiveStreamStats, ChatCompletionStats, ChatCompletionCallbacks, AgentStats } from '../api';
+import type { CloudSnapshot } from '../features/cloudAI/cloudAI';
 import type { ToolCall, ToolResult } from '../tools/lemonadeTools';
 import { ToolLoopDetector } from './toolLoopDetector';
 import { directImageFollowupContent } from '../features/images/directImageAnalysis';
@@ -123,6 +124,7 @@ export interface ChatStreamingResult {
     messages: ChatMessage[],
     tools?: boolean | ChatToolRuntime | null,
     thinkingMode?: ChatThinkingMode,
+    cloudConfig?: CloudSnapshot | null,
   ) => Promise<void>;
   stop: (convoId: string) => { content: string; thinking?: string } | null;
 }
@@ -183,6 +185,7 @@ export function useChatStreaming(
     messages: ChatMessage[],
     tools: boolean | ChatToolRuntime | null = false,
     thinkingMode: ChatThinkingMode = 'normal',
+    cloudConfig: CloudSnapshot | null = null,
   ) => {
     const writingStyle = loadWritingStyle();
     let runtime: ChatToolRuntime | null = tools && typeof tools === 'object' ? tools : null;
@@ -230,7 +233,29 @@ export function useChatStreaming(
           && fullMessages[0]?.role === 'system' && fullMessages[0].content === runtime.systemPrompt
           ? fullMessages.slice(1) : fullMessages;
         const requestMessages = withWritingStyle(retriedWithoutTools ? withoutToolPrompt : withoutToolSystemPrompt, writingStyle);
-        api.chatCompletion(model, requestMessages, {
+        const complete = cloudConfig
+          ? async (_model: string, input: ChatMessage[], callbacks: ChatCompletionCallbacks) => {
+            try {
+              const { requestCloudCompletion } = await import('../features/cloudAI/cloudAI');
+              const { buildChatContextUsage } = await import('../features/chat/contextUsage');
+              let usage: AgentStats | undefined;
+              const result = await requestCloudCompletion(cloudConfig, input, controller.signal, callbacks.tools || [], stats => { usage = stats; }, true);
+              if (controller.signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+              const content = typeof result.message.content === 'string' ? result.message.content : '';
+              const reasoning = typeof (result.message as any).reasoning_content === 'string' ? (result.message as any).reasoning_content : '';
+              if (reasoning) callbacks.onReasoning?.(reasoning, reasoning);
+              if (content) callbacks.onToken?.(content, content);
+              if (result.message.tool_calls?.length && result.finishReason !== 'length') callbacks.onToolCalls?.(result.message.tool_calls);
+              else callbacks.onDone?.({
+                content, reasoning, finishReason: result.finishReason, id: null,
+                tps: usage?.tokensPerSecond?.toFixed(1) || '0', ttft: null,
+                tokens: usage?.outputTokens || 0, reasoningTokens: 0, reasoningElapsedMs: null,
+                context: buildChatContextUsage(input, callbacks.tools, usage?.promptTokens ?? null, usage?.outputTokens ?? null, null) ?? undefined,
+              });
+            } catch (error) { callbacks.onError?.(error instanceof Error ? error : new Error(String(error))); }
+          }
+          : api.chatCompletion.bind(api);
+        void complete(model, requestMessages, {
           includeUsage: true,
           params: chatThinkingParams(thinkingMode),
           tools: !toolsDisabled && !retriedWithoutTools && runtime?.tools?.length ? runtime.tools : undefined,

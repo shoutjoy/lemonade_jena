@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRe
 import type { LoadedModel, ModelInfo } from './api';
 import { Icon } from './components/Icon';
 import ChatView from './components/ChatView';
+const CloudAISettings = lazy(() => import(/* webpackChunkName: "cloud-ai-settings" */ './components/CloudAISettings'));
 import CodeWorkspace from './components/CodeWorkspace';
 import { openCodeWorkspace } from './features/chatHistory/codeWorkspace';
 import { scheduleIdleWork } from './startupScheduler';
@@ -402,6 +403,12 @@ const App: React.FC = () => {
   const [route, setRouteState] = useState<AppRoute>(loadSavedRoute);
   const view = route.view;
   const [agentBusy, setAgentBusy] = useState(false);
+  const [cloudSettingsOpen, setCloudSettingsOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setCloudSettingsOpen(true);
+    window.addEventListener('open-cloud-ai-settings', open);
+    return () => window.removeEventListener('open-cloud-ai-settings', open);
+  }, []);
   // Mount only the active workspace on cold start. Once a workspace has been
   // visited it stays mounted (hidden when inactive) so navigation still
   // preserves its local UI state without paying for every view up front.
@@ -1069,6 +1076,7 @@ const App: React.FC = () => {
             </button>
           ))}
           <button type="button" aria-label="Explorer" aria-controls="code-workspace-panel" title="프로젝트 Explorer 열기·접기" onClick={() => { if (view === 'chat' || view === 'agent') openCodeWorkspace({ toggle: true }); else { setView('chat'); openCodeWorkspace(); } }}><Icon name="file" size={14} /><span className="nav-label">Explorer</span></button>
+          <button type="button" className={cloudSettingsOpen ? 'is-active' : ''} aria-label="Cloud AI setting" aria-haspopup="dialog" onClick={() => setCloudSettingsOpen(true)}><Icon name="settings" size={14} /><span className="nav-label">Cloud AI setting</span></button>
         </nav>
 
         <div className="titlebar__right" data-tauri-drag-region>
@@ -1368,6 +1376,7 @@ const App: React.FC = () => {
           </div>
         )}
       </main>
+      {cloudSettingsOpen && <Suspense fallback={<div role="status">Cloud AI 설정 불러오는 중…</div>}><CloudAISettings onClose={() => setCloudSettingsOpen(false)} /></Suspense>}
       </div>
       </div>
     </>

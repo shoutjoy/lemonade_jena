@@ -6,7 +6,8 @@ const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 
 const source = fs.readFileSync(path.join(__dirname, '../src/features/agent/codingAgent.ts'), 'utf8');
-let replies, requests, files, events, approved, commands, commandExit;
+let replies, requests, files, events, approved, commands, commandExit, cloudRequests;
+const cloudTransport = { async requestCloudCompletion(snapshot, messages, signal, tools, onStats) { cloudRequests.push(snapshot); return api.agentCompletion(snapshot.profile.model, messages, tools, signal, onStats); } };
 const tool = (name, args, id = 'call-1') => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const assistant = (calls, content = '') => ({ message: { role: 'assistant', content, ...(calls ? { tool_calls: calls } : {}) }, finishReason: calls ? 'tool_calls' : 'stop' });
 const host = {
@@ -56,6 +57,7 @@ vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.Mo
   window: { __TAURI_INTERNALS__: {} },
   require(name) {
     if (name === '../../api') return { api };
+    if (name.endsWith('/cloudAI/cloudAI')) return cloudTransport;
     if (name.endsWith('/projectWorkspace')) return project;
     if (name.endsWith('/fileTools')) return runtime;
     if (name.endsWith('/selectionAgent')) return selectionModule.exports;
@@ -66,7 +68,7 @@ vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.Mo
   },
 });
 const { runCodingAgent, probeAgentModel } = moduleObject.exports;
-function reset(next) { replies = next; requests = []; files = new Map([['app.js', 'old']]); events = []; approved = false; commands = []; commandExit = 0; }
+function reset(next) { replies = next; requests = []; files = new Map([['app.js', 'old']]); events = []; approved = false; commands = []; commandExit = 0; cloudRequests = []; }
 function options(controller = new AbortController()) { return { model: 'local', project: { id: '1', path: '/selected' }, task: 'change app', signal: controller.signal, onEvent: event => events.push(event), approveCommand: async () => approved }; }
 
 (async () => {
@@ -158,6 +160,28 @@ function options(controller = new AbortController()) { return { model: 'local', 
   editorText = 'selected original';
   await runCodingAgent({ ...options(), project: null, selection, mode: 'review' });
   assert.equal(editorText, 'selected original');
+
+  reset([
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'cloud edit' })]),
+    assistant(null, 'cloud saved'),
+  ]);
+  const cloud = { profile: { id: 'test', model: 'cloud-coder', contextTokens: 32768, maxOutputTokens: 4096 }, apiKey: 'memory-test' };
+  await runCodingAgent({ ...options(), cloud });
+  assert.equal(files.get('app.js'), 'cloud edit');
+  assert.equal(cloudRequests.length, 5, 'capability probe and all coding turns use cloud snapshot');
+  assert.ok(cloudRequests.every(snapshot => snapshot === cloud), 'job config stays captured through every turn');
+
+  reset([assistant([tool('read_project_file', { name: 'app.js' })]), assistant(null, 'larger file analyzed')]);
+  files.set('app.js', 'x'.repeat(15000));
+  await runCodingAgent({ ...options(), mode: 'plan', cloud });
+  assert.ok(!events.some(event => event.kind === 'error'), 'cloud context controls file read budget');
+
+  reset([assistant(null, 'plan without file changes')]);
+  await runCodingAgent({ ...options(), mode: 'plan', cloud });
+  assert.equal(files.get('app.js'), 'old');
+  assert.equal(commands.length, 0);
+  assert.equal(cloudRequests.length, 3);
 
   reset([assistant(null, 'I changed it')]);
   await assert.rejects(runCodingAgent(options()), /실제 파일 작업은 수행되지/);
