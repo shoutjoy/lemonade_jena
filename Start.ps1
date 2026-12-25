@@ -6,6 +6,7 @@ if (-not $InstallDirectory) {
     if ($found.Count -ne 1) { throw 'Specify -InstallDirectory when zero or multiple installations are found.' }
     $InstallDirectory = $found[0]
 }
+& (Join-Path $PSScriptRoot 'scripts\Repair-AppLaunchers.ps1') -InstallDirectory $InstallDirectory -NoStart
 foreach ($relative in @('bin\LemonadeServer.exe', 'app\lemonade-app.exe')) {
     $executable = Get-SafePath $InstallDirectory $relative
     if (-not (Test-Path -LiteralPath $executable)) { throw "Not installed: $executable" }

@@ -92,4 +92,5 @@ try {
 }
 Write-Output "Installed: $InstallDirectory"
 Write-Output "Restore backup: $backup"
+& (Join-Path $PSScriptRoot 'scripts\Repair-AppLaunchers.ps1') -InstallDirectory $InstallDirectory -NoStart
 if (-not $NoStart) { & (Join-Path $PSScriptRoot 'Start.ps1') -InstallDirectory $InstallDirectory }
