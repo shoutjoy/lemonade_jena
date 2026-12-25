@@ -9,7 +9,7 @@ $files = @(Get-ChildItem -LiteralPath $payload -Recurse -File | Sort-Object Full
 $server = (Get-Item -LiteralPath (Join-Path $payload 'bin\LemonadeServer.exe')).VersionInfo.FileVersion
 [ordered]@{ name = 'Lemonade Jena'; version = '1.0.0'; serverVersion = $server;
     appSourceCommit = '6b853e9fa43551a87af361ff109789c82dfbc6cd';
-    appFeatures = @('persistent-chat-history','markdown-export','chat-markdown-file-request','copy-conversation','chat-context-recovery','chat-generation-settings','independent-question-context-reset','question-actions','interrupted-answer-continuation','continuation-approval','auto-continuation','academic-search','web-search','google-scholar-launch','automatic-research-context','duckduckgo-search','flm-thinking-toggle','maximum-context-output','unlimited-generation-time','chat-writing-style','light-code-block-contrast','no-decorative-answer-emoji'); files = $files } |
+    appFeatures = @('ai-generated-download-files','code-file-download','conversation-code-zip-export','persistent-chat-history','markdown-export','chat-markdown-file-request','copy-conversation','chat-context-recovery','chat-generation-settings','independent-question-context-reset','question-actions','interrupted-answer-continuation','continuation-approval','auto-continuation','academic-search','web-search','google-scholar-launch','automatic-research-context','duckduckgo-search','flm-thinking-toggle','maximum-context-output','unlimited-generation-time','chat-writing-style','light-code-block-contrast','no-decorative-answer-emoji'); files = $files } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'manifest.json') -Encoding UTF8
 Write-Output "Manifest updated: $($files.Count) files"
 

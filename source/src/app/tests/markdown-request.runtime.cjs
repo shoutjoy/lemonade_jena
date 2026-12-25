@@ -12,6 +12,9 @@ function load(name) {
   return record.exports;
 }
 const { isMarkdownExportRequest, requestedMarkdownFilename, parseMarkdownExportRef, markdownExportContent } = load('markdownRequest');
+for (const text of ['README.md 파일을 만들어줘', '프로젝트의 설명을 Markdown 파일로 만들어줘', 'Create README.md and main.py in a ZIP']) {
+  assert.equal(isMarkdownExportRequest(text), false, text);
+}
 for (const request of ['학술검색내용과 응답이 된 것 (이어쓰기)까지 모두 한개의 .md파일로 만들어줘', '지금까지 내용을 마크다운으로 저장해줘', '전체 대화를 .md 파일로 만들어달라', 'md파일로 저장해줘', 'Export this conversation as Markdown', 'Can you export this as Markdown?', '/export md']) {
   assert.equal(isMarkdownExportRequest(request), true, request);
 }

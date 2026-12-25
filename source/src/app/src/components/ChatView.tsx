@@ -1,3 +1,6 @@
+import GeneratedFiles from './GeneratedFiles';
+import { codeFiles, filesZip, saveDownload, uniqueFiles, validateFiles } from '../features/chatHistory/generatedFiles';
+import { buildFileRuntime } from '../tools/fileTools';
 import React, { Suspense, lazy, useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import type { ChatMessage, ChatCompletionStats, ConnectionStatus, LoadedModel, ModelInfo, RealtimeTranscriptionHandle } from '../api';
 import { blobFromDataUrl } from '../api';
@@ -2430,13 +2433,19 @@ const ChatView: React.FC<ChatViewProps> = ({
   const [conversationActionBusy, setConversationActionBusy] = useState(false);
   useEffect(() => { setConversationActionStatus(''); }, [activeId]);
 
-  const handleConversationExport = async (action: 'copy' | 'save') => {
+  const handleConversationExport = async (action: 'copy' | 'save' | 'zip') => {
     if (!activeConvo || conversationActionBusy || isBusy) return;
     setConversationActionBusy(true);
     setConversationActionStatus('');
     try {
       const text = conversationMarkdown(activeConvo);
-      if (action === 'copy') {
+      if (action === 'zip') {
+        const files = activeConvo.messages.filter(message => message.role === 'assistant').flatMap((message, index) => [
+          ...codeFiles(message.content),
+          ...(message.toolCalls || []).flatMap(call => call.generatedFiles || []),
+        ].map(file => ({ ...file, name: `answer-${index + 1}/${file.name}` })));
+        setConversationActionStatus(await saveDownload(conversationFilename(activeConvo.title).replace(/\.md$/i, '.zip'), filesZip([{ name: 'conversation.md', content: text }, ...files])));
+      } else if (action === 'copy') {
         await copyTextToClipboard(text);
         setConversationActionStatus(t('Conversation copied'));
       } else {
@@ -3623,7 +3632,7 @@ ${finalText}`
       }
     }
 
-    const activeToolRuntimes = [omniRuntime, selectedMcpRuntime].filter(
+    const activeToolRuntimes = [omniRuntime, selectedMcpRuntime, allowTools ? buildFileRuntime(conversationMarkdown({ title: 'Conversation', updatedAt: Date.now(), messages: [...priorMessages, userMessage] })) : null].filter(
       (runtime): runtime is ChatToolRuntime => !!runtime && runtime.tools.length > 0,
     );
     let toolRuntime: ChatToolRuntime | null = activeToolRuntimes[0] || null;
@@ -4716,6 +4725,9 @@ ${index}`;
               onClick={() => { void handleConversationExport('save'); }}>
               {t('Save Markdown')}
             </button>
+            <button type="button" className="btn btn--secondary btn--small"
+              disabled={!activeConvo?.messages.length || isBusy || conversationActionBusy}
+              onClick={() => { void handleConversationExport('zip'); }}>대화·개발 코드 ZIP 다운로드</button>
             {conversationActionStatus && <span className="conversation-actions__status" role="status">{conversationActionStatus}</span>}
           </div>
           {!hasMessages ? (
@@ -6424,6 +6436,12 @@ const MessageBubble: React.FC<{ message: Message; markdownContent?: string; acti
         )}
         {message.toolCalls && <ToolCallsDisplay calls={message.toolCalls} onOptionSelect={onOptionSelect} />}
         {message.content && <MarkdownMessage content={message.content} onOptionSelect={onOptionSelect} />}
+        <GeneratedFiles files={uniqueFiles([
+          ...codeFiles(message.content || ''),
+          ...(message.toolCalls || []).filter(call => call.status === 'done').flatMap(call => {
+            try { return call.generatedFiles ? validateFiles(call.generatedFiles) : []; } catch { return []; }
+          }),
+        ])} />
         {onContinue && <button type="button" className="message__action" disabled={actionsDisabled} onClick={onContinue}>이어쓰기</button>}
         {message.markdownExport && markdownContent !== undefined && <div className="message__markdown-file">
           <button type="button" className="btn btn--ghost" disabled={markdownSaving} onClick={async () => {

@@ -179,6 +179,7 @@ pub fn run() {
             commands::get_local_marketplace_url,
             commands::renderer_ready,
             commands::save_markdown,
+            commands::save_download,
             research::search_research,
         ])
         .run(tauri::generate_context!())

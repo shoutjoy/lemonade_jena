@@ -32,6 +32,7 @@ export interface ToolArtifact {
 
 export interface ToolExecutionPayload extends ToolResult {
   displayResult?: string;
+  generatedFiles?: import('../features/chatHistory/generatedFiles').GeneratedFile[];
   artifacts?: ToolArtifact[];
   error?: boolean;
   attachImageIds?: string[]; // transient IDs, not tool-result text or persisted history
@@ -92,6 +93,7 @@ function summarizeResult(toolName: string, data: Record<string, unknown>): strin
 export interface ToolCallEntry {
   name: string;
   args: string;
+  generatedFiles?: import('../features/chatHistory/generatedFiles').GeneratedFile[];
   rawArgs?: string;
   result: string;
   status: 'running' | 'done' | 'error';
@@ -311,6 +313,7 @@ export function useChatStreaming(
                 const r = results[j];
                 const entry = runningEntries[j];
                 entry.artifacts = r.artifacts;
+                entry.generatedFiles = r.generatedFiles;
                 if (r.displayResult) {
                   entry.result = r.displayResult;
                   entry.status = r.error ? 'error' : 'done';

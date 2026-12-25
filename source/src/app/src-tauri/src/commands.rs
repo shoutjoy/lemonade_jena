@@ -9,6 +9,21 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[tauri::command]
+pub(crate) async fn save_download(filename: String, bytes: Vec<u8>) -> Result<bool, String> {
+    if bytes.len() > 6 * 1024 * 1024 {
+        return Err("Download exceeds 6MB".into());
+    }
+    let filename = std::path::Path::new(&filename).file_name()
+        .and_then(|name| name.to_str()).filter(|name| !name.is_empty())
+        .ok_or_else(|| "Invalid filename".to_string())?;
+    let file = rfd::AsyncFileDialog::new().set_title("Save download")
+        .set_file_name(filename).save_file().await;
+    let Some(file) = file else { return Ok(false); };
+    file.write(&bytes).await.map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
 pub(crate) async fn save_markdown(filename: String, content: String) -> Result<bool, String> {
     let file = rfd::AsyncFileDialog::new()
         .set_title("Save conversation as Markdown")
