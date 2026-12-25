@@ -209,12 +209,19 @@ test('native Agent probes tools, changes real project through host, approves com
   await page.getByLabel('작업 모델', { exact: true }).selectOption(model);
   await agent.getByRole('button', { name: '모델 도구 호출 검사', exact: true }).click();
   await expect(agent.getByRole('status')).toContainText('검사 통과');
+  await page.getByLabel('작업 지시', { exact: true }).fill('작업안');
+  await page.getByLabel('작업 지시', { exact: true }).press('Enter');
+  await expect(page.getByLabel('작업 지시', { exact: true })).toHaveValue('작업안\n');
+  expect(taskTurns.size).toBe(0);
   await page.getByLabel('작업 지시', { exact: true }).fill('파일을 만들고 테스트해줘');
-  await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
+  await page.getByLabel('작업 모델', { exact: true }).focus();
+  await page.keyboard.press('Control+Enter');
   const approval = page.locator('.coding-agent__approval');
   await expect(approval).toBeVisible();
   await expect(approval).toContainText('프로젝트 밖');
   await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeDisabled();
+  await page.keyboard.press('Control+Enter');
+  expect(taskTurns.get('파일을 만들고 테스트해줘')).toBe(2);
   expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual([]);
   await approval.getByRole('button', { name: '이 명령 실행', exact: true }).click();
   await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
@@ -225,10 +232,13 @@ test('native Agent probes tools, changes real project through host, approves com
   await expect(agent.locator('.coding-agent__diff')).toContainText('hello agent');
   await page.screenshot({ path: testInfo.outputPath('coding-agent-complete.png'), fullPage: true });
 
-  await page.getByLabel('작업 지시', { exact: true }).fill('중지 동작을 확인해줘');
-  await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
+  await page.getByLabel('작업 지시', { exact: true }).evaluate((element: HTMLTextAreaElement) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(element, '중지 IME 단축키 확인');
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', code: 'NumpadEnter', keyCode: 229, isComposing: true, ctrlKey: true, bubbles: true, cancelable: true }));
+  });
   await expect(approval).toBeVisible();
-  await agent.getByRole('button', { name: '중지', exact: true }).click();
+  await expect(page.getByLabel('작업 지시', { exact: true })).toHaveValue('중지 IME 단축키 확인');
+  await page.keyboard.press('Escape');
   await expect(approval).toHaveCount(0);
   await expect(agent.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
   expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual(['Write-Output test']);

@@ -117,27 +117,22 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     setPending(null);
   };
   useEffect(() => { if (!isVisible) stop(); }, [isVisible]);
-  useEffect(() => {
-    const shortcut = (event: KeyboardEvent) => {
-      if (isVisible && busy && event.key === 'Escape') { event.preventDefault(); stop(); }
-    };
-    window.addEventListener('keydown', shortcut);
-    return () => window.removeEventListener('keydown', shortcut);
-  }, [isVisible, busy]);
   const decide = (approved: boolean) => {
     approval.current?.resolve(approved);
     approval.current = null;
     setPending(null);
   };
   const start = async (checkOnly: boolean) => {
-    if (controller.current || !model || !native || (!checkOnly && (!(project || selection) || !task.trim()))) return;
+    const submittedTask = inputRef.current?.value ?? task;
+    if (controller.current || !model || !native || (!checkOnly && (!(project || selection) || !submittedTask.trim()))) return;
     const active = new AbortController();
     controller.current = active;
     setBusy(true);
     onBusyChange(true);
     if (!checkOnly) {
+      setTask(submittedTask);
       setEvents([]);
-      setRunInfo({ model, task, scope: selection ? `${selection.name} ${selection.startLine}~${selection.endLine}줄` : targetFile || project?.path || '' });
+      setRunInfo({ model, task: submittedTask, scope: selection ? `${selection.name} ${selection.startLine}~${selection.endLine}줄` : targetFile || project?.path || '' });
       if (resultsRef.current) resultsRef.current.open = true;
     }
     try {
@@ -146,7 +141,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         const detail = await probeAgentModel(model, active.signal);
         if (!active.signal.aborted) setProbe(detail);
       } else {
-        await runCodingAgent({ model, project, task: task.trim(), targetFile: targetFile || undefined, selection, mode, allowCommands, signal: active.signal, onEvent: append,
+        await runCodingAgent({ model, project, task: submittedTask.trim(), targetFile: targetFile || undefined, selection, mode, allowCommands, signal: active.signal, onEvent: append,
           approveCommand: command => new Promise<boolean>(resolve => {
             if (active.signal.aborted || !mounted.current) { resolve(false); return; }
             const item = { command, resolve };
@@ -167,6 +162,18 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       onBusyChange(false);
     }
   };
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (!isVisible) return;
+      if (busy && event.key === 'Escape') { event.preventDefault(); stop(); return; }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey
+        || !(event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter')) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!event.repeat && !busy && !controller.current) void start(false);
+    };
+    window.addEventListener('keydown', shortcut, true);
+    return () => window.removeEventListener('keydown', shortcut, true);
+  });
 
   const undo = async (event: AgentEvent) => {
     if (!event.undoSelection || busy) return;
@@ -260,11 +267,9 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <div className="coding-agent__quick" aria-label="빠른 작업 지시">
         {[['오류 수정', '오류 원인을 찾고 관련 코드를 수정해줘.'], ['리팩터링', '기존 동작을 유지하면서 코드를 읽기 쉽게 리팩터링해줘.'], ['테스트 추가', '현재 동작을 확인하는 테스트를 추가해줘.'], ['주석·문서', '이 코드의 사용법과 필요한 설명을 정리해줘.']].map(([label, text]) => <button key={label} type="button" className="btn btn--ghost" disabled={busy} onClick={() => quickTask(text)}>{label}</button>)}
       </div>
-      <textarea id="coding-agent-task" ref={inputRef} value={task} disabled={busy} onChange={event => setTask(event.target.value)} onKeyDown={event => {
-        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); if (canRun) void start(false); }
-      }} placeholder="예: 지정한 파일의 오류를 수정해줘. Ctrl+L로 선택한 부분만 수정할 수도 있습니다." rows={3} />
+      <textarea id="coding-agent-task" ref={inputRef} value={task} disabled={busy} onChange={event => setTask(event.target.value)} placeholder="예: 지정한 파일의 오류를 수정해줘. Ctrl+L로 선택한 부분만 수정할 수도 있습니다." rows={3} />
       <div className="coding-agent__actions">
-        <button className="btn btn--primary" type="submit" disabled={!canRun}><Icon name="play" size={15} /> 작업 실행</button>
+        <button className="btn btn--primary" type="submit" aria-label="작업 실행" aria-keyshortcuts="Control+Enter Meta+Enter" disabled={!canRun}><Icon name="play" size={15} /> 작업 실행 (Ctrl+Enter)</button>
         <button className="btn btn--ghost" type="button" disabled={!busy} onClick={stop}><Icon name="stop" size={15} /> 중지</button>
         <button className="btn btn--ghost" type="button" disabled={busy || !task} onClick={() => { setTask(''); inputRef.current?.focus(); }}>지시 비우기</button>
         <span>{busy ? '작업 진행 중' : selection ? `선택 영역 · ${selection.name}` : project ? `작업 폴더 · ${project.path}` : '프로젝트 폴더 또는 편집기 선택 영역을 지정하세요.'}</span>
