@@ -17,7 +17,7 @@ const fixture = {
 };
 
 (async () => {
-  const profile = path.join(evidence, `profile-${process.pid}`);
+  const profile = path.join(evidence, `profile-${Date.now()}-${process.pid}`);
   const executable = path.join(root, 'payload/app/lemonade-app.exe');
   const child = spawn(executable, [], { windowsHide: true, stdio: 'ignore', env: {
     ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
@@ -35,12 +35,13 @@ const fixture = {
     assert.ok(args.some(arg => arg.toLowerCase().includes(profile.toLowerCase())), 'Expected isolated profile');
     const page = browser.contexts()[0].pages()[0];
     await page.waitForURL(/tauri\.localhost/);
-    await page.getByRole('group', { name: 'Conversation actions' }).waitFor();
+    await page.getByRole('navigation', { name: 'Primary', exact: true }).waitFor();
     await page.evaluate(fixture => {
       localStorage.setItem('lemonade:conversations', JSON.stringify({ version: 3, conversations: [fixture] }));
       localStorage.setItem('lemonade:active_conversation', fixture.id);
       localStorage.setItem('lemonade:persist_conversations', 'true');
       localStorage.removeItem('lemonade:installed_skills');
+      location.hash = '#/chat';
     }, fixture);
     await page.reload();
     await page.getByRole('listbox', { name: 'Conversations' }).getByRole('option', { name: /^다운로드 검증,/ }).click();
