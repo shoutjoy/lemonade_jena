@@ -76,7 +76,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       if (!isVisible || busy) return;
       const value = parseCodeSelection((event as CustomEvent).detail);
       if (!value) return;
-      setSelection(value); setTargetFile(''); setFileDraft(''); setNotice('원문 선택 영역만 편집합니다. 완료 후 Ctrl+S로 저장하세요.');
+      setSelection(value); setTargetFile(''); setFileDraft(''); setNotice('');
       requestAnimationFrame(() => inputRef.current?.focus());
     };
     const receiveFile = (event: Event) => {
@@ -245,13 +245,14 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </details>
     </div>
     <div className="coding-agent__composer">
+      <details className="coding-agent__model-fold"><summary>작업 모델 · {model || "모델 선택"}</summary>
       <div className="coding-agent__model coding-agent__model--composer">      <label htmlFor="coding-agent-model">작업 모델</label>
       <select id="coding-agent-model" value={model} disabled={busy} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
         <option value="">다운로드한 대화 모델 선택</option>
         {choices.map(name => <option value={name} key={name}>{name}</option>)}
       </select>
       </div>
-      <p className={`coding-agent__readiness ${canRun ? "coding-agent__readiness--ready" : ""}`} aria-live="polite">{!native ? "데스크톱 앱에서 실행할 수 있습니다." : busy ? "에이전트가 작업 중입니다. 중지 버튼으로 멈출 수 있습니다." : !model ? "실행할 대화 모델이 없습니다. Models에서 모델을 다운로드해 주세요." : !(project || selection) ? "프로젝트 폴더 또는 편집할 영역을 선택해 주세요." : !task.trim() ? "준비 완료 · 아래에 작업 지시를 입력하세요." : "실행 준비 완료 · 작업 실행 또는 Ctrl+Enter"}</p>
+      </details>
       <div className="coding-agent__actions coding-agent__target-actions">
         <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
           if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ block: 'nearest' }); }
@@ -268,8 +269,9 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('프로젝트 전체 범위로 전환했습니다.'); }}>대상 해제</button>}
         {targetFile && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ projectFile: targetFile })}>대상 파일 열기</button>}
       </div>
-      {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><pre>{selectionPreview}</pre><p>선택이 없으면 현재 파일 전체를 가져옵니다. 완료 후 Ctrl+S로 저장하세요.</p></details>}
+      {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><pre>{selectionPreview}</pre></details>}
       {notice && <p className="coding-agent__notice-text" aria-live="polite">{notice}</p>}
+    <details className="coding-agent__task-fold"><summary>작업 지시</summary>
     <form onSubmit={event => { event.preventDefault(); void start(false); }}>
       <label htmlFor="coding-agent-task">작업 지시</label>
       <div className="coding-agent__quick" aria-label="빠른 작업 지시">
@@ -282,8 +284,8 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <button className="btn btn--ghost" type="button" disabled={busy || !task} onClick={() => { setTask(''); inputRef.current?.focus(); }}>지시 비우기</button>
         <span>{busy ? '작업 진행 중' : selection ? `선택 영역 · ${selection.name}` : project ? `작업 폴더 · ${project.path}` : '프로젝트 폴더 또는 편집기 선택 영역을 지정하세요.'}</span>
       </div>
-      <p className="coding-agent__hint">Ctrl+L 선택 가져오기 · Ctrl+Enter 실행 · Esc 중지 · Ctrl+S 편집기 저장. {selection ? '선택 영역 변경은 편집기에 적용됩니다. 확인 후 저장하세요.' : '프로젝트 파일 변경은 바로 저장됩니다.'}</p>
     </form>
+    </details>
     {pending && <section className="coding-agent__approval" aria-labelledby="coding-agent-approval-title" role="alert">
       <h2 id="coding-agent-approval-title">명령 실행 승인</h2>
       <p>시작 폴더: {project?.path}</p>

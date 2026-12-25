@@ -52,6 +52,7 @@ test('Agent navigation explains browser limitation and requires a native project
   await expect(page).toHaveURL(/#\/agent$/);
   await expect(page.getByRole('heading', { name: '코딩 에이전트', exact: true })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Lemonade 데스크톱 앱');
+  await page.locator('.coding-agent__task-fold > summary').click();
   await expect(page.getByRole('button', { name: '작업 실행', exact: true })).toBeDisabled();
 });
 
@@ -79,6 +80,8 @@ test('Agent restricts the designated file and provides read-only review and quic
   });
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
+  await agent.locator('.coding-agent__model-fold > summary').click();
+  await agent.locator('.coding-agent__task-fold > summary').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
   await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
@@ -121,6 +124,8 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   });
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
+  await agent.locator('.coding-agent__model-fold > summary').click();
+  await agent.locator('.coding-agent__task-fold > summary').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
   await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
@@ -199,6 +204,8 @@ test('native Agent probes tools, changes real project through host, approves com
 
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
+  await agent.locator('.coding-agent__model-fold > summary').click();
+  await agent.locator('.coding-agent__task-fold > summary').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
   await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
@@ -253,10 +260,15 @@ test('Agent automatically selects a downloaded model beside the request input', 
   } }));
   await page.goto('/#/agent');
   const composer = page.locator('.coding-agent__composer');
+  await expect(composer.locator('.coding-agent__model-fold')).not.toHaveAttribute('open', '');
+  await expect(composer.locator('.coding-agent__task-fold')).not.toHaveAttribute('open', '');
+  await composer.locator('.coding-agent__model-fold > summary').click();
+  await composer.locator('.coding-agent__task-fold > summary').click();
   await expect(composer.locator('#coding-agent-model')).toHaveValue(model);
   await composer.locator('#coding-agent-task').fill('Review app.js');
   await expect(composer.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
-  await expect(composer.locator('.coding-agent__readiness')).toContainText('실행 준비 완료');
+  await expect(composer.locator('.coding-agent__readiness')).toHaveCount(0);
+  await expect(composer.locator('.coding-agent__hint')).toHaveCount(0);
 });
 
 
@@ -265,6 +277,8 @@ test('Model settings remain available in settings and while the composer is scro
   await mockModel(page);
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
+  await agent.locator('.coding-agent__model-fold > summary').click();
+  await agent.locator('.coding-agent__task-fold > summary').click();
   await agent.locator('.coding-agent__settings > summary').click();
   await expect(agent.locator('#coding-agent-settings-model')).toBeVisible();
   await expect(agent.locator('#coding-agent-settings-model')).toHaveValue(model);
