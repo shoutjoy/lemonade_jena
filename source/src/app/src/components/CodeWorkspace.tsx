@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js';
 import { validateFiles, saveGeneratedFile, type GeneratedFile } from '../features/chatHistory/generatedFiles';
-import { fileLanguage, htmlPreview, OPEN_CODE_WORKSPACE, type OpenCodeRequest } from '../features/chatHistory/codeWorkspace';
-import { listProjectFiles, PROJECT_FILES_CHANGED, readProjectFile, saveFilesToProject, useProject, writeProjectFiles, type Project } from '../features/chatHistory/projectWorkspace';
+import { fileLanguage, htmlPreview, OPEN_CODE_WORKSPACE, PROJECT_FILE_DISCUSSION, type OpenCodeRequest } from '../features/chatHistory/codeWorkspace';
+import { createProjectDirectory, disconnectProject, listProjectFiles, PROJECT_FILES_CHANGED, readProjectFile, restoreRememberedProject, saveFilesToProject, selectProject, setActiveProjectFile, setProject, useProject, writeProjectFiles, type Project } from '../features/chatHistory/projectWorkspace';
 import '../styles/hljs-styles.css';
 import './CodeWorkspace.css';
 
@@ -10,39 +10,48 @@ interface FileTab extends GeneratedFile { id: number; group?: number; original: 
 interface Tree { files: string[]; folders: Map<string, Tree> }
 let nextTab = 0;
 let nextGroup = 0;
-const dirty = (tab: FileTab) => tab.content !== (tab.original ?? '');
+const dirty = (tab: FileTab) => tab.original === null || tab.content !== tab.original;
 
-function FileTree({ paths, onOpen, disabled }: { paths: string[]; onOpen: (name: string) => void; disabled: boolean }) {
+function FileTree({ paths, directories, onOpen, disabled, active }: { paths: string[]; directories: string[]; onOpen: (name: string) => void; disabled: boolean; active?: string }) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const root = useMemo(() => {
     const root: Tree = { files: [], folders: new Map() };
-    for (const path of paths) {
+    for (const path of [...directories.map(path => path + '/'), ...paths]) {
       const parts = path.split('/');
       let node = root;
       for (const part of parts.slice(0, -1)) { if (!node.folders.has(part)) node.folders.set(part, { files: [], folders: new Map() }); node = node.folders.get(part)!; }
-      node.files.push(path);
+      if (!path.endsWith('/')) node.files.push(path);
     }
     return root;
-  }, [paths]);
-  const render = (node: Tree): React.ReactNode => <>
-    {Array.from(node.folders).map(([folder, child]) => <details key={folder} open className="code-workspace__folder"><summary>{folder}</summary><div>{render(child)}</div></details>)}
-    {node.files.map(name => <button key={name} type="button" className="code-workspace__file" title={name} disabled={disabled} onClick={() => onOpen(name)}><span aria-hidden="true">{name.split('.').pop()?.toUpperCase()}</span>{name.split('/').pop()}</button>)}
+  }, [paths, directories]);
+  const render = (node: Tree, parent = ''): React.ReactNode => <>
+    {Array.from(node.folders).map(([folder, child]) => { const path = parent + folder; return <details key={folder} open={expanded.has(path)} className="code-workspace__folder" onToggle={event => {
+      if (event.target !== event.currentTarget) return;
+      const open = event.currentTarget.open;
+      setExpanded(current => { if (current.has(path) === open) return current; const next = new Set(current); if (open) next.add(path); else next.delete(path); return next; });
+    }}><summary title={path}>{folder}</summary><div>{render(child, path + '/')}</div></details>; })}
+    {node.files.map(name => <button key={name} type="button" className={`code-workspace__file${name === active ? ' is-active' : ''}`} aria-current={name === active ? 'true' : undefined} title={name} disabled={disabled} onClick={() => onOpen(name)}><span aria-hidden="true">{name.split('.').pop()?.toUpperCase()}</span>{name.split('/').pop()}</button>)}
   </>;
-  return <nav aria-label="프로젝트 탐색기">{render(root)}</nav>;
+  return <><button type="button" className="btn btn--ghost" onClick={() => setExpanded(new Set())}>모든 폴더 접기</button><nav aria-label="프로젝트 탐색기">{render(root)}</nav></>;
 }
 
-export default function CodeWorkspace({ disabled }: { disabled: boolean }) {
+export default function CodeWorkspace({ disabled, visible = true }: { disabled: boolean; visible?: boolean }) {
   const project = useProject();
   const [open, setOpen] = useState(false);
   const [tabs, setTabs] = useState<FileTab[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [paths, setPaths] = useState<string[]>([]);
+  const [directories, setDirectories] = useState<string[]>([]);
+  const [explorerOpen, setExplorerOpen] = useState(true);
+  const [editorOpen, setEditorOpen] = useState(true);
+  const [folderName, setFolderName] = useState('');
+  const [width, setWidth] = useState(60);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'code' | 'edit' | 'preview'>('code');
   const [newName, setNewName] = useState('');
   const [preview, setPreview] = useState('');
   const [previewWarnings, setPreviewWarnings] = useState<string[]>([]);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const numbersRef = useRef<HTMLPreElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -54,22 +63,28 @@ export default function CodeWorkspace({ disabled }: { disabled: boolean }) {
   const isHtml = Boolean(tab && /\.html?$/i.test(tab.name));
   const canWriteProject = Boolean(tab?.project && tab.project.id === project?.id);
 
+  useEffect(() => {
+    void restoreRememberedProject().then(restored => { if (restored) setOpen(true); }).catch(error => { setStatus(String(error)); });
+  }, []);
+  useEffect(() => { if (tab?.project && canWriteProject) setActiveProjectFile(tab.project.id, tab.name); else setActiveProjectFile(null); }, [tab?.id, project]);
+
   const run = async (action: () => Promise<void>) => {
     setBusy(true); setStatus('');
     try { await action(); } catch (error) { setStatus(String(error)); } finally { setBusy(false); }
   };
   const addTab = (file: GeneratedFile, source: FileTab['source'], fileProject?: Project, isNew = false, group?: number) => {
     const existing = tabsRef.current.find(tab => tab.name === file.name && tab.source === source && tab.project?.id === fileProject?.id && (source === 'project' || (tab.group === group && tab.original === file.content)));
-    if (existing) { setActiveId(existing.id); return; }
+    if (existing) { setActiveId(existing.id); setEditorOpen(true); return; }
     if (tabsRef.current.length >= 100) throw new Error('열린 파일은 최대 100개입니다. 사용하지 않는 탭을 닫아 주세요.');
     const created = { ...file, source, group, project: fileProject, original: isNew ? null : file.content, id: ++nextTab };
     tabsRef.current = [...tabsRef.current, created];
-    setTabs(tabsRef.current); setActiveId(created.id);
+    setTabs(tabsRef.current); setActiveId(created.id); setEditorOpen(true);
   };
   const readProject = async (name: string, selected: Project) => {
     const content = await readProjectFile(selected, name);
+    setTabs(current => current.map(file => file.project?.id === selected.id && file.name === name && !dirty(file) ? { ...file, content, original: content } : file));
     addTab({ name, content }, 'project', selected);
-    setMode('code');
+    setMode('edit');
   };
   const save = async () => {
     if (!tab) return;
@@ -91,6 +106,7 @@ export default function CodeWorkspace({ disabled }: { disabled: boolean }) {
   useEffect(() => {
     const onOpen = (event: Event) => {
       const request = (event as CustomEvent<OpenCodeRequest>).detail || {};
+      if (request.toggle) { setOpen(current => !current); return; }
       setOpen(true); setStatus(''); setMode('code');
       if (request.files) { try { const group = ++nextGroup; validateFiles(request.files).forEach(file => addTab(file, 'generated', undefined, false, group)); } catch (error) { setStatus(String(error)); } }
       if (request.projectFile && project) void run(() => readProject(request.projectFile!, project));
@@ -99,19 +115,32 @@ export default function CodeWorkspace({ disabled }: { disabled: boolean }) {
     return () => window.removeEventListener(OPEN_CODE_WORKSPACE, onOpen);
   }, [project]);
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (open && dialog && !dialog.open) dialog.showModal();
-    if (!open && dialog?.open) dialog.close();
-  }, [open]);
-  useEffect(() => {
-    if (!open || !project) { setPaths([]); return; }
+    if (!open || !visible || !project) { setPaths([]); setDirectories([]); return; }
     let active = true;
-    const refresh = () => void listProjectFiles(project).then(result => {
-      if (active) { setPaths(result.files); if (result.truncated) setStatus('파일 목록 일부만 표시합니다 (최대 1,000개 / 12단계).'); }
-    }).catch(error => { if (active) setStatus(String(error)); });
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
+      try {
+        const result = await listProjectFiles(project);
+        if (!active) return;
+        setPaths(current => JSON.stringify(current) === JSON.stringify(result.files) ? current : result.files);
+        setDirectories(current => JSON.stringify(current) === JSON.stringify(result.directories || []) ? current : result.directories || []);
+        if (result.truncated) setStatus('파일·폴더 목록 일부만 표시합니다 (최대 1,000개 / 12단계).');
+        for (const file of tabsRef.current.filter(file => file.project?.id === project.id && file.original !== null && !dirty(file))) {
+          if (!result.files.includes(file.name)) continue;
+          const content = await readProjectFile(project, file.name);
+          if (!active) return;
+          setTabs(current => current.map(latest => latest.id === file.id && latest.original === file.original && !dirty(latest) && latest.content !== content ? { ...latest, content, original: content } : latest));
+        }
+      } catch (error) { if (active) setStatus(String(error)); }
+      finally { refreshing = false; }
+    };
     refresh(); window.addEventListener(PROJECT_FILES_CHANGED, refresh);
-    return () => { active = false; window.removeEventListener(PROJECT_FILES_CHANGED, refresh); };
-  }, [open, project]);
+    const timer = window.setInterval(refresh, 2500);
+    window.addEventListener('focus', refresh);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener(PROJECT_FILES_CHANGED, refresh); window.removeEventListener('focus', refresh); };
+  }, [open, visible, project]);
   useEffect(() => {
     if (!tabs.some(dirty)) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -142,15 +171,24 @@ export default function CodeWorkspace({ disabled }: { disabled: boolean }) {
   const lineCount = tab?.content.split('\n').length || 1;
   const numbers = Array.from({ length: Math.min(lineCount, 20000) }, (_, index) => index + 1).join('\n');
 
-  return <dialog className="code-workspace" aria-label="코드 작업실" ref={dialogRef} onCancel={event => { event.preventDefault(); setOpen(false); }} onKeyDown={event => {
+  return <section id="code-workspace-panel" role="region" hidden={!open || !visible} className={`code-workspace code-workspace--docked${explorerOpen ? '' : ' is-explorer-collapsed'}${editorOpen ? '' : ' is-editor-collapsed'}`} aria-label="코드 작업실" style={{ flexBasis: editorOpen ? `${width}%` : explorerOpen ? '260px' : '64px' }} onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); if (!locked) void run(save); }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); if (!locked) inputRef.current?.click(); }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'w') { event.preventDefault(); if (tab && !locked) closeTab(tab); }
   }}>
-    <header><div><strong>코드 작업실</strong><small>{project?.path || '생성 파일 · 로컬 문서'}</small></div><button type="button" className="btn btn--ghost" onClick={() => setOpen(false)} aria-label="코드 작업실 닫기">닫기</button></header>
+    <header><div><strong>Explorer · 코드 작업실</strong><small title={project?.path}>{project?.path || '생성 파일 · 로컬 문서'}</small></div><button type="button" className="btn btn--ghost" onClick={() => setOpen(false)} aria-label="코드 작업실 닫기">닫기</button></header>
+    <div className="code-workspace__dock-controls">
+      <button type="button" className="btn btn--ghost" aria-expanded={explorerOpen} onClick={() => { if (explorerOpen && !editorOpen) setEditorOpen(true); setExplorerOpen(current => !current); }}>{explorerOpen ? 'Explorer 접기' : 'Explorer 펼치기'}</button>
+      <button type="button" className="btn btn--ghost" aria-expanded={editorOpen} onClick={() => { if (editorOpen && !explorerOpen) setExplorerOpen(true); setEditorOpen(current => !current); }}>{editorOpen ? '편집기 접기' : '편집기 펼치기'}</button>
+      {editorOpen && <label>너비<input type="range" aria-label="작업실 너비" min="40" max="75" value={width} onChange={event => setWidth(Number(event.target.value))} /></label>}
+    </div>
     <div className="code-workspace__layout">
-      <aside>
+      <aside hidden={!explorerOpen}>
         <div className="code-workspace__section-title">탐색기</div>
+        {native && <div className="code-workspace__project-actions">
+          <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { const chosen = await selectProject(); if (chosen) { setProject(chosen); setStatus('로컬 프로젝트 폴더를 연결했습니다. 파일을 선택해 바로 수정하세요.'); } })}>프로젝트 폴더 열기</button>
+          {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(disconnectProject)}>프로젝트 연결 해제</button>}
+        </div>}
         <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => inputRef.current?.click()}>내 파일 열기</button>
         <input hidden type="file" multiple ref={inputRef} onChange={event => {
           const files = Array.from(event.target.files || []); event.target.value = '';
@@ -167,12 +205,13 @@ export default function CodeWorkspace({ disabled }: { disabled: boolean }) {
             setMode('code');
           });
         }} />
-        {project ? <FileTree paths={paths} disabled={locked} onOpen={name => void run(() => readProject(name, project))} /> : <p>프로젝트 폴더를 선택하면 파일 트리가 표시됩니다.</p>}
+        {project ? <FileTree key={project.id} paths={paths} directories={directories} disabled={locked} active={canWriteProject ? tab?.name : undefined} onOpen={name => void run(() => readProject(name, project))} /> : <><p>로컬 프로젝트 폴더를 열면 원래 파일을 직접 수정·저장합니다.</p>{tabs.length > 0 && <FileTree paths={[...new Set(tabs.map(file => file.name))]} directories={[]} disabled={locked} active={tab?.name} onOpen={name => { const file = [...tabs].reverse().find(file => file.name === name); if (file) { setActiveId(file.id); setEditorOpen(true); setMode('edit'); } }} />}</>}
+        {project && <div className="code-workspace__new-file"><label>새 폴더 경로<input aria-label="새 프로젝트 하위 폴더" value={folderName} disabled={locked} placeholder="예: src/components" onChange={event => setFolderName(event.target.value)} /></label><button type="button" className="btn btn--ghost" disabled={locked || !folderName.trim()} onClick={() => void run(async () => { await createProjectDirectory(project, folderName.trim()); setFolderName(''); setStatus('프로젝트 안에 새 폴더를 만들었습니다.'); })}>새 폴더 만들기</button></div>}
         <div className="code-workspace__new-file"><label>새 파일 경로<input aria-label="새 코드 파일 경로" placeholder="src/main.py" value={newName} disabled={locked} onChange={event => setNewName(event.target.value)} /></label><button type="button" className="btn btn--ghost" disabled={locked || !newName.trim()} onClick={() => {
           try { const file = validateFiles([{ name: newName.trim(), content: '' }])[0]; addTab(file, project ? 'project' : 'generated', project || undefined, true); setMode('edit'); setNewName(''); } catch (error) { setStatus(String(error)); }
         }}>새 파일</button></div>
       </aside>
-      <main>
+      <div className="code-workspace__editor-main" hidden={!editorOpen}>
         <div className="code-workspace__tabs" role="tablist" aria-label="열린 파일">
           {tabs.map(file => <div key={file.id} className={file.id === activeId ? 'is-active' : ''}><button role="tab" aria-selected={file.id === activeId} type="button" title={file.name} onClick={() => { setActiveId(file.id); setMode('code'); setStatus(''); }}>{file.name.split('/').pop()}{dirty(file) ? ' *' : ''}</button><button type="button" aria-label={`${file.name} 탭 닫기`} onClick={() => closeTab(file)}>×</button></div>)}
         </div>
@@ -183,6 +222,7 @@ export default function CodeWorkspace({ disabled }: { disabled: boolean }) {
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'edit'} disabled={locked} onClick={() => setMode('edit')}>편집</button>
             {isHtml && <button type="button" className="btn btn--ghost" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>HTML 미리보기</button>}
             <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(save)}>{canWriteProject ? '파일 저장' : '다운로드로 저장'} (Ctrl+S)</button>
+            {canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked || dirty(tab) || tab.original === null} title="저장된 파일을 AI와 함께 수정합니다" onClick={() => { window.dispatchEvent(new CustomEvent(PROJECT_FILE_DISCUSSION, { detail: { name: tab.name, projectId: project!.id } })); setStatus('오른쪽 채팅에 수정 요청을 입력하세요. AI가 저장한 변경은 이 편집기에 반영됩니다.'); }}>AI에 수정 요청</button>}
             {native && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setStatus(await saveFilesToProject([tab])); })}>프로젝트 폴더에 저장</button>}
             {tab.source === 'project' && canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => {
               if (dirty(tab) && !window.confirm('저장하지 않은 편집을 버리고 디스크에서 다시 읽을까요?')) return;
@@ -207,8 +247,8 @@ export default function CodeWorkspace({ disabled }: { disabled: boolean }) {
           </div>}
           <footer><span>{language.label} · UTF-8 · {lineCount} 줄 · {new TextEncoder().encode(tab.content).length.toLocaleString()} bytes</span><span>{dirty(tab) ? '저장하지 않은 변경' : '열린 내용'} · {canWriteProject ? '프로젝트 파일' : '다운로드로 저장 가능'}</span></footer>
         </> : <div className="code-workspace__empty"><h3>파일을 열어 내용을 확인하세요</h3><p>왼쪽 탐색기 또는 내 파일 열기로 Python, JavaScript, HTML, CSS, 텍스트, 배치 파일 등을 열 수 있습니다.</p><p>생성된 답변의 파일 열기 버튼에서도 이 작업실을 사용할 수 있습니다.</p></div>}
-      </main>
+      </div>
     </div>
     <div className="code-workspace__status" role="status">{status}</div>
-  </dialog>;
+  </section>;
 }

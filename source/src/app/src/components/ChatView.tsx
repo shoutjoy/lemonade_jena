@@ -2,6 +2,7 @@ import GeneratedFiles from './GeneratedFiles';
 import FileDownloadButton from './FileDownloadButton';
 import ProjectWorkspace from './ProjectWorkspace';
 import { useProject } from '../features/chatHistory/projectWorkspace';
+import { PROJECT_FILE_DISCUSSION } from '../features/chatHistory/codeWorkspace';
 import { activeSkillsPrompt } from '../features/extensions/skills';
 import { codeFiles, filesZip, saveDownload, uniqueFiles, validateFiles } from '../features/chatHistory/generatedFiles';
 import { buildFileRuntime } from '../tools/fileTools';
@@ -1186,6 +1187,16 @@ const ChatView: React.FC<ChatViewProps> = ({
   const threadRef = useRef<HTMLDivElement>(null);
   const threadFollowBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const discuss = (event: Event) => {
+      const detail = (event as CustomEvent<{ name: string; projectId: string }>).detail;
+      if (!detail || detail.projectId !== project?.id || typeof detail.name !== 'string') return;
+      setInputValue(current => `${current.trim() ? current.trim() + '\n\n' : ''}프로젝트의 ${JSON.stringify(detail.name)} 파일을 읽고 다음 내용을 수정해 주세요:\n`);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    };
+    window.addEventListener(PROJECT_FILE_DISCUSSION, discuss);
+    return () => window.removeEventListener(PROJECT_FILE_DISCUSSION, discuss);
+  }, [project]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modelPickerRef = useRef<HTMLDivElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);

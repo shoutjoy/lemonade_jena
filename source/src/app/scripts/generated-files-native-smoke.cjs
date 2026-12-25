@@ -36,6 +36,12 @@ const fixture = {
     const page = browser.contexts()[0].pages()[0];
     await page.waitForURL(/tauri\.localhost/);
     await page.getByRole('navigation', { name: 'Primary', exact: true }).waitFor();
+    await page.addInitScript(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (input, options) => new URL(String(input), location.href).pathname === '/restore_project'
+        ? Promise.resolve(new Response('null', { headers: { 'Content-Type': 'application/json', 'Tauri-Response': 'ok' } }))
+        : original(input, options);
+    });
     await page.evaluate(fixture => {
       localStorage.setItem('lemonade:conversations', JSON.stringify({ version: 3, conversations: [fixture] }));
       localStorage.setItem('lemonade:active_conversation', fixture.id);
@@ -53,15 +59,19 @@ const fixture = {
     await page.evaluate(() => {
       const originalFetch = window.fetch.bind(window);
       const files = {};
+      const directories = [];
       window.__projectTestFiles = files;
       const projectInvoke = async (command, args) => {
+        if (command === 'restore_project') return null;
+        if (command === 'forget_project') return null;
+        if (command === 'create_project_directory') { directories.push(args.name); return null; }
         if (command === 'mcp_client_action' && args.action === 'list') return [];
         if (command === 'select_project') return { id: 'test-parent', path: 'C:/test-projects' };
         if (command === 'create_project_folder') {
           if (args.name !== 'my-app') throw new Error('Unexpected folder name');
           return { id: 'test-app', path: 'C:/test-projects/my-app' };
         }
-        if (command === 'list_project_files') return { files: Object.keys(files), truncated: false };
+        if (command === 'list_project_files') return { files: Object.keys(files), directories, truncated: false };
         if (command === 'read_project_file') {
           if (!(args.name in files)) throw new Error('File not found');
           return files[args.name];
@@ -75,7 +85,7 @@ const fixture = {
         }
         throw new Error(`Unexpected project command: ${command}`);
       };
-      const projectCommands = new Set(['select_project', 'create_project_folder', 'list_project_files', 'read_project_file', 'write_project_files', 'mcp_client_action']);
+      const projectCommands = new Set(['restore_project', 'forget_project', 'create_project_directory', 'select_project', 'create_project_folder', 'list_project_files', 'read_project_file', 'write_project_files', 'mcp_client_action']);
       window.fetch = async (input, options) => {
         const url = new URL(String(input), location.href);
         const command = decodeURIComponent(url.pathname.slice(1));
@@ -116,14 +126,34 @@ const fixture = {
     assert.equal(await page.evaluate(() => window.__projectTestFiles['README.md']), '# 사용법\n테스트');
     assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("안녕")\n');
     await page.getByRole('button', { name: '코드 작업실 열기', exact: true }).click();
-    const workbench = page.getByRole('dialog', { name: '코드 작업실', exact: true });
+    const workbench = page.getByRole('region', { name: '코드 작업실', exact: true });
     await workbench.waitFor();
+    await page.locator('.composer__input').fill('채팅을 계속할 수 있습니다.');
+    await page.locator('.composer__input').fill('');
+    await workbench.getByRole('textbox', { name: '새 프로젝트 하위 폴더', exact: true }).fill('empty');
+    await workbench.getByRole('button', { name: '새 폴더 만들기', exact: true }).click();
+    await workbench.locator('summary[title="empty"]').waitFor();
+    await workbench.locator('summary[title="src"]').click();
     await workbench.locator('.code-workspace__file[title="src/main.py"]').click();
     await workbench.getByRole('button', { name: '편집', exact: true }).click();
     await workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true }).fill('print("작업실 수정")');
     await workbench.getByRole('button', { name: '파일 저장 (Ctrl+S)', exact: true }).click();
     await workbench.getByText('src/main.py 저장 완료', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("작업실 수정")');
+    await page.evaluate(() => { window.__projectTestFiles['src/main.py'] = 'print("AI 수정")'; window.dispatchEvent(new Event('lemonade:project-files-changed')); });
+    await require('@playwright/test').expect(workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true })).toHaveValue('print("AI 수정")');
+    await workbench.getByRole('button', { name: 'AI에 수정 요청', exact: true }).click();
+    assert.match(await page.locator('.composer__input').inputValue(), /src\/main.py/);
+    await page.locator('.composer__input').fill('');
+    const liveEditor = workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true });
+    await liveEditor.fill('사용자가 편집 중인 내용');
+    await page.evaluate(() => { window.__projectTestFiles['src/main.py'] = '외부에서 바뀐 내용'; window.dispatchEvent(new Event('lemonade:project-files-changed')); });
+    await page.waitForTimeout(2800);
+    assert.equal(await liveEditor.inputValue(), '사용자가 편집 중인 내용');
+    await workbench.getByRole('button', { name: '파일 저장 (Ctrl+S)', exact: true }).click();
+    await workbench.getByText('Error: 파일 내용이 변경되었습니다. 다시 열어 주세요.', { exact: true }).waitFor();
+    await workbench.getByRole('button', { name: '다시 읽기', exact: true }).click();
+    await require('@playwright/test').expect(liveEditor).toHaveValue('외부에서 바뀐 내용');
     await workbench.locator('input[type=file]').setInputFiles([
       { name: 'index.html', mimeType: 'text/html', buffer: Buffer.from('<html><head><link rel="stylesheet" href="style.css"></head><body><h1>네이티브 HTML</h1><script>document.body.dataset.executed="yes"</script></body></html>') },
       { name: 'style.css', mimeType: 'text/css', buffer: Buffer.from('h1 { color: rgb(12, 34, 56); }') },

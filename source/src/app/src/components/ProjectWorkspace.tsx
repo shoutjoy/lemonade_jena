@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
-import { createProjectFolder, listProjectFiles, PROJECT_FILES_CHANGED, readProjectFile, selectProject, setProject, useProject, writeProjectFiles } from '../features/chatHistory/projectWorkspace';
+import { createProjectFolder, disconnectProject, listProjectFiles, PROJECT_FILES_CHANGED, readProjectFile, selectProject, setProject, useProject, writeProjectFiles } from '../features/chatHistory/projectWorkspace';
 import './ProjectWorkspace.css';
 
 export default function ProjectWorkspace({ disabled }: { disabled: boolean }) {
@@ -44,7 +44,7 @@ export default function ProjectWorkspace({ disabled }: { disabled: boolean }) {
   if (!window.__TAURI_INTERNALS__) return <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>코드 작업실 열기</button>;
   return <details className="project-workspace">
     <summary>프로젝트 폴더{project ? ` · ${project.path}` : ' · 폴더에 앱 만들기·수정'}</summary>
-    <p>폴더를 선택하면 AI가 그 안의 파일을 읽고 생성·수정할 수 있습니다. 선택은 앱을 닫을 때까지 유지됩니다.</p>
+    <p>폴더를 선택하면 AI와 Explorer가 같은 로컬 파일을 읽고 생성·수정합니다. 마지막 프로젝트는 앱을 다시 열 때 복원됩니다.</p>
     <div className="project-workspace__actions">
       <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>코드 작업실 열기</button>
       <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => {
@@ -52,7 +52,7 @@ export default function ProjectWorkspace({ disabled }: { disabled: boolean }) {
         void run(async () => { const chosen = await selectProject(); if (chosen) { reset(); setProject(chosen); } });
       }}>폴더 선택</button>
       {project && <>
-        <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => { if (canDiscard()) { reset(); setProject(null); } }}>폴더 연결 해제</button>
+        <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => { if (canDiscard()) void run(async () => { await disconnectProject(); reset(); }); }}>폴더 연결 해제</button>
         <input aria-label="새 프로젝트 폴더 이름" placeholder="새 하위 폴더 이름" value={folderName} disabled={locked} onChange={e => setFolderName(e.target.value)} />
         <button type="button" className="btn btn--ghost" disabled={locked || !folderName.trim()} onClick={() => {
           if (!canDiscard()) return;

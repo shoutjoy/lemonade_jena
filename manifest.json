@@ -4,6 +4,10 @@
   "serverVersion": "2026.43.3.0",
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
+    "docked-project-explorer",
+    "remembered-local-project",
+    "live-project-refresh",
+    "editor-to-chat-file-context",
     "code-workspace-tabs-editor",
     "static-html-preview",
     "desktop-mcp-install-connect",
@@ -39,7 +43,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "9246E6DA1E27BC118E52399616CDEE1798306CAF1E495D6EA2E01755A680CCA9"
+      "sha256": "B9C4BC6C81A47B2A05C21695BE8E6DED74D03097E852AFA3D6FF253C0E2E1E48"
     },
     {
       "path": "bin\\lemonade-app.cmd",

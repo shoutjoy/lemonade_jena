@@ -3,6 +3,7 @@ import type { LoadedModel, ModelInfo } from './api';
 import { Icon } from './components/Icon';
 import ChatView from './components/ChatView';
 import CodeWorkspace from './components/CodeWorkspace';
+import { openCodeWorkspace } from './features/chatHistory/codeWorkspace';
 import { scheduleIdleWork } from './startupScheduler';
 import { attachServerModelState, useServerModelState } from './features/models/modelState';
 import { preloadInteractionSurfaces } from './interactionPreload';
@@ -1061,6 +1062,7 @@ const App: React.FC = () => {
               <span className="nav-label">{t(label)}</span>
             </button>
           ))}
+          <button type="button" aria-label="Explorer" aria-controls="code-workspace-panel" title="프로젝트 Explorer 열기·접기" onClick={() => { if (view === 'chat') openCodeWorkspace({ toggle: true }); else { setView('chat'); openCodeWorkspace(); } }}><Icon name="file" size={14} /><span className="nav-label">Explorer</span></button>
         </nav>
 
         <div className="titlebar__right" data-tauri-drag-region>
@@ -1253,6 +1255,8 @@ const App: React.FC = () => {
         </Suspense>
       )}
 
+      <div className="coding-shell">
+      <CodeWorkspace key={clientDataResetNonce} disabled={false} visible={view === 'chat'} />
       <main id="main-content" tabIndex={-1} className="view-container">
         {mountedViewsRef.current.has('chat') && (
           <div className="view-slot" hidden={view !== 'chat'}>
@@ -1350,7 +1354,7 @@ const App: React.FC = () => {
         )}
       </main>
       </div>
-      <CodeWorkspace key={clientDataResetNonce} disabled={false} />
+      </div>
     </>
   );
 };

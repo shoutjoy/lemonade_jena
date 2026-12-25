@@ -20,6 +20,7 @@ function load(filename) {
 }
 const files = load('../src/features/chatHistory/generatedFiles.ts');
 const { buildFileRuntime } = load('../src/tools/fileTools.ts');
+const projectWorkspace = load('../src/features/chatHistory/projectWorkspace.ts');
 const { fileLanguage, resolveProjectAsset } = load('../src/features/chatHistory/codeWorkspace.ts');
 const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCallPersistence.ts');
 
@@ -63,7 +64,11 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
     throw new Error(`Unexpected native command: ${command}`);
   };
   const project = { id: 'selected-project', path: 'C:/test-project' };
+  projectWorkspace.setProject(project);
+  projectWorkspace.setActiveProjectFile(project.id, 'src/main.py');
   const projectRuntime = buildFileRuntime('', project);
+  assert.match(projectRuntime.systemPrompt, /active saved project file.*src\/main.py/);
+  assert.match(projectRuntime.systemPrompt, /Do not make the user download and re-upload/);
   assert.equal(runtime.tools.length, 2);
   assert.equal(projectRuntime.tools.length, 5);
   const projectCall = (name, args = {}) => projectRuntime.execute({ id: 'project', type: 'function', function: { name, arguments: JSON.stringify(args) } });
@@ -73,6 +78,17 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
   assert.equal(JSON.parse((await projectCall('write_project_files', { files: edits })).content).status, 'saved');
   assert.deepEqual(calls.at(-1), { command: 'write_project_files', args: { id: project.id, files: edits } });
   assert.equal(changeEvents, 1);
+  projectWorkspace.setProject(null);
+  let restoreResolve;
+  nativeInvoke = async command => command === 'restore_project' ? new Promise(resolve => { restoreResolve = resolve; }) : null;
+  const restoring = projectWorkspace.restoreRememberedProject();
+  await new Promise(resolve => setImmediate(resolve));
+  const manual = { id: 'manual', path: 'C:/manual-project' };
+  projectWorkspace.setProject(manual);
+  restoreResolve(project);
+  assert.equal((await restoring).id, 'manual');
+  await projectWorkspace.disconnectProject();
+  assert.equal(await projectWorkspace.restoreRememberedProject(), null);
   const callCount = calls.length;
   assert.equal((await projectCall('write_project_files', { files: [{ name: '../escape.py', content: '' }] })).error, true);
   assert.equal(calls.length, callCount);
