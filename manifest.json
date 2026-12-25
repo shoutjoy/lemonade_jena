@@ -65,7 +65,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "AB7981ADB989C9EA916B35FA4C2CF50B4609F7C0D9683DC7D5B659597258D474"
+      "sha256": "B6D3569E31E9B221475871B3D81278CA7E694F892E00A5484D9722D3A89B8238"
     },
     {
       "path": "bin\\lemonade-app.cmd",

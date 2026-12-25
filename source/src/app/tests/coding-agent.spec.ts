@@ -85,7 +85,7 @@ test('Agent restricts the designated file and provides read-only review and quic
   const composer = await agent.locator('.coding-agent__composer').boundingBox();
   const panel = await agent.boundingBox();
   expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
-  await page.getByLabel('작업 모델', { exact: true }).selectOption(model);
+  await page.locator('#coding-agent-model').selectOption(model);
   await page.getByLabel('편집할 파일 경로', { exact: true }).fill('app.js');
   await agent.getByRole('button', { name: '파일 지정', exact: true }).click();
   await expect(page.getByLabel('현재 작업 범위')).toContainText('지정 파일 · app.js');
@@ -127,7 +127,7 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   const composer = await agent.locator('.coding-agent__composer').boundingBox();
   const panel = await agent.boundingBox();
   expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
-  await page.getByLabel('작업 모델', { exact: true }).selectOption(model);
+  await page.locator('#coding-agent-model').selectOption(model);
   await expect(agent.locator('.project-workspace summary')).toContainText('Agent Test Project');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:open-code-workspace', { detail: { projectFile: 'app.js' } })));
   const editor = page.getByLabel('코드 파일 내용', { exact: true });
@@ -206,7 +206,7 @@ test('native Agent probes tools, changes real project through host, approves com
   const panel = await agent.boundingBox();
   expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
   await expect(agent.getByRole('heading', { name: '코딩 에이전트', exact: true })).toBeVisible();
-  await page.getByLabel('작업 모델', { exact: true }).selectOption(model);
+  await page.locator('#coding-agent-model').selectOption(model);
   await agent.getByRole('button', { name: '모델 도구 호출 검사', exact: true }).click();
   await expect(agent.getByRole('status')).toContainText('검사 통과');
   await page.getByLabel('작업 지시', { exact: true }).fill('작업안');
@@ -214,7 +214,7 @@ test('native Agent probes tools, changes real project through host, approves com
   await expect(page.getByLabel('작업 지시', { exact: true })).toHaveValue('작업안\n');
   expect(taskTurns.size).toBe(0);
   await page.getByLabel('작업 지시', { exact: true }).fill('파일을 만들고 테스트해줘');
-  await page.getByLabel('작업 모델', { exact: true }).focus();
+  await page.locator('#coding-agent-model').focus();
   await page.keyboard.press('Control+Enter');
   const approval = page.locator('.coding-agent__approval');
   await expect(approval).toBeVisible();
@@ -257,4 +257,17 @@ test('Agent automatically selects a downloaded model beside the request input', 
   await composer.locator('#coding-agent-task').fill('Review app.js');
   await expect(composer.getByRole('button', { name: '작업 실행', exact: true })).toBeEnabled();
   await expect(composer.locator('.coding-agent__readiness')).toContainText('실행 준비 완료');
+});
+
+
+test('Model settings remain available in settings and while the composer is scrolled', async ({ page }) => {
+  await nativeProject(page, { 'app.js': 'old' });
+  await mockModel(page);
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  await agent.locator('.coding-agent__settings > summary').click();
+  await expect(agent.locator('#coding-agent-settings-model')).toBeVisible();
+  await expect(agent.locator('#coding-agent-settings-model')).toHaveValue(model);
+  await agent.locator('.coding-agent__composer').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(agent.locator('#coding-agent-model')).toBeInViewport();
 });

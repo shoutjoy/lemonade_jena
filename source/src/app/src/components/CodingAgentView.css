@@ -78,3 +78,6 @@
 .coding-agent__readiness--ready { border-color: #15803d; background: color-mix(in srgb, var(--agent-green) 12%, var(--bg-secondary, #242424)); }
 .coding-agent__composer { box-shadow: 0 -6px 24px #00000012; max-height: 65%; }
 .coding-agent__composer textarea { line-height: 1.6; border-color: color-mix(in srgb, var(--agent-blue) 40%, var(--border, #666)); }
+
+.coding-agent__model--composer { position: sticky; top: -14px; z-index: 2; padding: 12px 0; background: var(--bg-primary, #111); border-bottom: 1px solid var(--border, #666); }
+@media (max-width: 760px) { .coding-agent__model--composer { top: -12px; } }
