@@ -190,6 +190,7 @@ pub fn run() {
             project::restore_project,
             project::forget_project,
             project::list_project_files,
+            project::list_project_directory,
             project::read_project_file,
             project::write_project_files,
             mcp_client::mcp_client_action,

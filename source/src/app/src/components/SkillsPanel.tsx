@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BROWSER_SKILL, loadSkills, parseSkill, persistSkills, SKILLS_CHANGED, type InstalledSkill } from '../features/extensions/skills';
+import { BROWSER_SKILL, FOCUSED_CODE_SKILL, loadSkills, parseSkill, persistSkills, SKILLS_CHANGED, type InstalledSkill } from '../features/extensions/skills';
 
 export default function SkillsPanel() {
   const [skills, setSkills] = useState(loadSkills);
@@ -23,6 +23,7 @@ export default function SkillsPanel() {
     <div className="extensions-actions">
       <button type="button" className="btn btn--ghost" onClick={() => inputRef.current?.click()}>SKILL.md 가져오기</button>
       <button type="button" className="btn btn--ghost" onClick={() => { setName('browser-workflow'); setDraft(BROWSER_SKILL); setEditingId(null); }}>브라우저 스킬 추가</button>
+      <button type="button" className="btn btn--ghost" onClick={() => { setName('focused-code-edit'); setDraft(FOCUSED_CODE_SKILL); setEditingId(null); }}>관련 코드 찾아 수정 스킬 추가</button>
       <button type="button" className="btn btn--ghost" onClick={() => { setName('My skill'); setDraft('# My skill\n\n'); setEditingId(null); }}>새 스킬 작성</button>
       <input ref={inputRef} type="file" accept=".md,.txt,text/markdown,text/plain" hidden onChange={event => {
         const file = event.target.files?.[0]; event.target.value = '';

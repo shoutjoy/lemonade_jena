@@ -355,8 +355,8 @@ export function useChatStreaming(
                   });
                 }
               }
-              const followupPrompt = toolCalls.some(call => ['list_project_files', 'read_project_file', 'write_project_files'].includes(call.function.name))
-                ? 'Continue the requested project work using the file tools until the task is complete. Listing or reading files is only preparation: if the user requested changes, write the files. Before editing existing files, read them and provide exact expectedContent. If a write fails, inspect the error and current files before retrying. When finished, report saved filenames and any unfinished work. Never claim execution or testing occurred.'
+              const followupPrompt = toolCalls.some(call => ['list_project_files', 'read_project_file', 'write_project_files', 'edit_project_file'].includes(call.function.name))
+                ? 'Continue the requested project work using the available file tools until the task is complete. Reading files is preparation: if the user requested changes, apply them with edit_project_file (unique oldText and newText) or write_project_files (complete contents and exact expectedContent). Use the tool that is available; edit_project_file tracks the original internally. If a write fails, inspect the error and current file before retrying. When finished, report saved filenames and any unfinished work. Never claim execution or testing occurred.'
                 : TOOL_FOLLOWUP_PROMPT;
               const guidance = loopNotice?.action === 'stop'
                 ? `${loopNotice.reason}. Tools are now disabled for this response. Explain what you completed and what remains unfinished, without claiming further actions succeeded. Include any relevant generated code in your answer for the user to inspect.`

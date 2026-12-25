@@ -1,0 +1,4 @@
+.code-selection-attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 6px 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); font-size: 12px; overflow-wrap: anywhere; }
+.code-selection-attachment > span:first-child { flex-basis: 100%; }
+.code-selection-attachment > small { flex-basis: 100%; color: var(--text-secondary); }
+.code-selection-attachment .btn { font-size: 12px; padding: 5px 8px; }

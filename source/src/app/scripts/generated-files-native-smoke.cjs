@@ -34,6 +34,19 @@ const fixture = {
     const { arguments: args } = await session.send('Browser.getBrowserCommandLine');
     assert.ok(args.some(arg => arg.toLowerCase().includes(profile.toLowerCase())), 'Expected isolated profile');
     const page = browser.contexts()[0].pages()[0];
+    const model = 'file-agent-test';
+    const agentRequests = [];
+    await page.route(/\/api\/v1\/health(?:\?.*)?$/, route => route.fulfill({ json: { status: 'ok', version: 'test', model_loaded: model, all_models_loaded: [{ model_name: model, type: 'llm', recipe: 'llamacpp', input_modalities: ['text'], output_modalities: ['text'], recipe_options: { ctx_size: 8192 } }] } }));
+    await page.route(/\/api\/v1\/models(?:\?.*)?$/, route => route.fulfill({ json: { data: [{ id: model, name: model, type: 'llm', recipe: 'llamacpp', labels: ['chat'], input_modalities: ['text'], output_modalities: ['text'] }] } }));
+    await page.route(/\/api\/v1\/models\/[^/]+\/runtime(?:\?.*)?$/, route => route.fulfill({ json: { ctx_size: 8192 } }));
+    await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+      agentRequests.push(route.request().postDataJSON());
+      const step = agentRequests.length;
+      const name = step === 1 ? 'read_project_file' : 'edit_project_file';
+      const args = step === 1 ? { name: 'src/main.py' } : { name: 'src/main.py', oldText: '에이전트 지정 전 저장', newText: '에이전트 도구 저장 완료' };
+      const delta = step <= 2 ? { tool_calls: [{ index: 0, id: `agent-call-${step}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } : { content: '지정한 src/main.py 파일을 수정하고 저장했습니다.' };
+      await route.fulfill({ contentType: 'text/event-stream', body: 'data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: step <= 2 ? 'tool_calls' : 'stop' }] }) + '\n\ndata: [DONE]\n\n' });
+    });
     await page.waitForURL(/tauri\.localhost/);
     await page.getByRole('navigation', { name: 'Primary', exact: true }).waitFor();
     await page.addInitScript(() => {
@@ -46,6 +59,8 @@ const fixture = {
       localStorage.setItem('lemonade:conversations', JSON.stringify({ version: 3, conversations: [fixture] }));
       localStorage.setItem('lemonade:active_conversation', fixture.id);
       localStorage.setItem('lemonade:persist_conversations', 'true');
+      localStorage.setItem('lemonade:mcp_enabled', 'false');
+      localStorage.setItem('lemonade:chat_thinking_mode', 'off');
       localStorage.removeItem('lemonade:installed_skills');
       location.hash = '#/chat';
     }, fixture);
@@ -62,6 +77,7 @@ const fixture = {
       const directories = [];
       window.__projectTestFiles = files;
       const projectInvoke = async (command, args) => {
+        if (command === 'plugin:clipboard-manager|write_text') { window.__copiedPath = args.text; return null; }
         if (command === 'restore_project') return null;
         if (command === 'forget_project') return null;
         if (command === 'create_project_directory') { directories.push(args.name); return null; }
@@ -72,6 +88,22 @@ const fixture = {
           return { id: 'test-app', path: 'C:/test-projects/my-app' };
         }
         if (command === 'list_project_files') return { files: Object.keys(files), directories, truncated: false };
+        if (command === 'list_project_directory') {
+          const prefix = args.name ? args.name + '/' : '';
+          const entries = new Map();
+          for (const name of [...Object.keys(files), ...directories.map(name => name + '/')]) {
+            if (!name.startsWith(prefix)) continue;
+            const rest = name.slice(prefix.length);
+            if (!rest) continue;
+            const child = rest.split('/')[0];
+            const entry = { name: child, path: prefix + child, kind: rest.includes('/') ? 'directory' : 'file', blockedReason: null };
+            entries.set(child, entry);
+          }
+          const sorted = [...entries.values()].sort((a,b) => a.name.localeCompare(b.name));
+          const page = sorted.slice(args.offset, args.offset + 200);
+          const end = args.offset + page.length;
+          return { entries: page, total: sorted.length, nextOffset: end < sorted.length ? end : null };
+        }
         if (command === 'read_project_file') {
           if (!(args.name in files)) throw new Error('File not found');
           return files[args.name];
@@ -85,7 +117,7 @@ const fixture = {
         }
         throw new Error(`Unexpected project command: ${command}`);
       };
-      const projectCommands = new Set(['restore_project', 'forget_project', 'create_project_directory', 'select_project', 'create_project_folder', 'list_project_files', 'read_project_file', 'write_project_files', 'mcp_client_action']);
+      const projectCommands = new Set(['plugin:clipboard-manager|write_text', 'restore_project', 'forget_project', 'create_project_directory', 'select_project', 'create_project_folder', 'list_project_files', 'list_project_directory', 'read_project_file', 'write_project_files', 'mcp_client_action']);
       window.fetch = async (input, options) => {
         const url = new URL(String(input), location.href);
         const command = decodeURIComponent(url.pathname.slice(1));
@@ -125,9 +157,35 @@ const fixture = {
     await page.getByText('C:/test-projects/my-app에 2개 파일을 저장했습니다.', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.__projectTestFiles['README.md']), '# 사용법\n테스트');
     assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("안녕")\n');
+    await page.evaluate(() => {
+      window.__projectTestFiles['.hidden.txt'] = 'fixture';
+      window.__projectTestFiles['node_modules/dependency.txt'] = 'fixture';
+      window.__projectTestFiles['image.bin'] = '\u0000binary';
+      for (let index=0; index<1105; index++) window.__projectTestFiles[`large/item-${String(index).padStart(4,'0')}.txt`] = '';
+    });
     await page.getByRole('button', { name: '코드 작업실 열기', exact: true }).click();
     const workbench = page.getByRole('region', { name: '코드 작업실', exact: true });
     await workbench.waitFor();
+    await workbench.locator('.code-workspace__file[title=".hidden.txt"]').waitFor();
+    await workbench.locator('.code-workspace__file[title="image.bin"]').waitFor();
+    await workbench.locator('.code-workspace__file[title=".hidden.txt"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '파일 위치 경로 복사', exact: true }).click();
+    await require('@playwright/test').expect.poll(() => page.evaluate(() => window.__copiedPath)).toBe('C:/test-projects/my-app/.hidden.txt');
+    await workbench.locator('summary[title="node_modules"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '파일 위치 경로 복사', exact: true }).click();
+    await require('@playwright/test').expect.poll(() => page.evaluate(() => window.__copiedPath)).toBe('C:/test-projects/my-app/node_modules');
+    await workbench.locator('summary[title="node_modules"]').click();
+    await workbench.locator('.code-workspace__file[title="node_modules/dependency.txt"]').waitFor();
+    await workbench.locator('summary[title="large"]').click();
+    const large = workbench.locator('[data-directory="large"]');
+    await require('@playwright/test').expect(large.locator('.code-workspace__file')).toHaveCount(200);
+    while (await large.getByRole('button', { name: /^더 보기/ }).count()) {
+      const before = await large.locator('.code-workspace__file').count();
+      await large.getByRole('button', { name: /^더 보기/ }).click();
+      await require('@playwright/test').expect.poll(() => large.locator('.code-workspace__file').count()).toBeGreaterThan(before);
+    }
+    assert.equal(await large.locator('.code-workspace__file').count(), 1105);
+    await workbench.locator('summary[title="large"]').click();
     await page.locator('.composer__input').fill('채팅을 계속할 수 있습니다.');
     await page.locator('.composer__input').fill('');
     await workbench.getByRole('textbox', { name: '새 프로젝트 하위 폴더', exact: true }).fill('empty');
@@ -142,8 +200,23 @@ const fixture = {
     assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("작업실 수정")');
     await page.evaluate(() => { window.__projectTestFiles['src/main.py'] = 'print("AI 수정")'; window.dispatchEvent(new Event('lemonade:project-files-changed')); });
     await require('@playwright/test').expect(workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true })).toHaveValue('print("AI 수정")');
-    await workbench.getByRole('button', { name: 'AI에 수정 요청', exact: true }).click();
+    await workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true }).fill('print("에이전트 지정 전 저장")');
+    await workbench.getByRole('button', { name: '에이전트 파일 지정', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("에이전트 지정 전 저장")');
+    await page.getByRole('group', { name: '에이전트 수정 대상 파일', exact: true }).getByText('파일 에이전트 · src/main.py', { exact: true }).waitFor();
     assert.match(await page.locator('.composer__input').inputValue(), /src\/main.py/);
+    await page.locator('.composer__input').fill('지정한 파일의 출력 문구를 에이전트 도구 저장 완료로 변경해 주세요.');
+    await page.locator('.composer__send').click();
+    await page.getByText('지정한 src/main.py 파일을 수정하고 저장했습니다.', { exact: true }).waitFor();
+    assert.equal(agentRequests.length, 3, 'Read, edit, and final model turns must execute');
+    for (const request of agentRequests) assert.deepEqual(request.tools.map(tool => tool.function.name), ['read_project_file', 'edit_project_file']);
+    const readResult = agentRequests[1].messages.find(message => message.role === 'tool' && message.tool_call_id === 'agent-call-1');
+    assert.equal(JSON.parse(readResult.content).content, 'print("에이전트 지정 전 저장")');
+    const editResult = agentRequests[2].messages.find(message => message.role === 'tool' && message.tool_call_id === 'agent-call-2');
+    assert.equal(JSON.parse(editResult.content).status, 'saved');
+    assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("에이전트 도구 저장 완료")');
+    await require('@playwright/test').expect(workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true })).toHaveValue('print("에이전트 도구 저장 완료")');
+    await page.getByRole('group', { name: '에이전트 수정 대상 파일', exact: true }).getByRole('button', { name: '지정 해제', exact: true }).click();
     await page.locator('.composer__input').fill('');
     const liveEditor = workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true });
     await liveEditor.fill('사용자가 편집 중인 내용');
@@ -188,6 +261,7 @@ const fixture = {
     await page.screenshot({ path: path.join(evidence, 'native-extensions.png') });
     console.log('Native UI: restored generated file and individual/answer ZIP/conversation ZIP buttons passed. OS save dialog file write is not automated.');
     console.log('Native project UI (mocked picker/host): select/create folder, nested file creation, open/edit/save, external-change conflict, generated files folder save and disconnect passed. Real filesystem behavior is covered by Rust project tests.');
+    console.log('Native file agent: structured model read/edit calls executed through the host bridge, only designated-file tools offered, saved result and editor refresh verified. Model and filesystem are isolated test fixtures.');
     console.log('Native code/extension UI: explorer editing, sandbox HTML/CSS, Playwright install preset, MCP JSON import and browser skill save/toggle passed. No external package was installed by this UI test.');
   } finally {
     if (browser) await browser.close();

@@ -4,6 +4,13 @@
   "serverVersion": "2026.43.3.0",
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
+    "designated-file-agent",
+    "document-answer-insert",
+    "live-document-input",
+    "file-location-context-menu",
+    "compressed-code-selection-ctrl-l",
+    "response-selection-replacement",
+    "complete-paged-folder-explorer",
     "docked-project-explorer",
     "remembered-local-project",
     "live-project-refresh",
@@ -12,6 +19,7 @@
     "static-html-preview",
     "desktop-mcp-install-connect",
     "user-workflow-skills",
+    "focused-code-edit-skill",
     "file-type-download-colors",
     "project-folder-create-edit",
     "ai-generated-download-files",
@@ -43,7 +51,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "B9C4BC6C81A47B2A05C21695BE8E6DED74D03097E852AFA3D6FF253C0E2E1E48"
+      "sha256": "8EE28E8DE79F8AF6DB4DF1071B1113F5D55F7A1746799245A39E3DC4C48B034B"
     },
     {
       "path": "bin\\lemonade-app.cmd",

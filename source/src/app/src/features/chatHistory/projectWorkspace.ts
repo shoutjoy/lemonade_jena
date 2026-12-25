@@ -3,6 +3,8 @@ import { validateFiles, type GeneratedFile } from './generatedFiles';
 
 export interface Project { id: string; path: string }
 export interface ProjectEdit extends GeneratedFile { expectedContent?: string | null }
+export interface ProjectDirectoryEntry { name: string; path: string; kind: 'file' | 'directory' | 'link' | 'other'; blockedReason?: string | null }
+export interface ProjectDirectoryPage { entries: ProjectDirectoryEntry[]; total: number; nextOffset: number | null }
 let selected: Project | null = null;
 let selectionVersion = 0;
 let restoreAttempt: Promise<Project | null> | null = null;
@@ -51,6 +53,7 @@ async function command<T>(name: string, args?: Record<string, unknown>): Promise
 export const selectProject = () => command<Project | null>('select_project');
 export const createProjectFolder = (project: Project, name: string) => command<Project>('create_project_folder', { id: project.id, name });
 export const listProjectFiles = (project: Project) => command<{ files: string[]; directories?: string[]; truncated: boolean }>('list_project_files', { id: project.id });
+export const listProjectDirectory = (project: Project, name = '', offset = 0) => command<ProjectDirectoryPage>('list_project_directory', { id: project.id, name, offset });
 export async function createProjectDirectory(project: Project, name: string) {
   await command<void>('create_project_directory', { id: project.id, name: validateFiles([{ name, content: '' }])[0].name });
   window.dispatchEvent(new Event(PROJECT_FILES_CHANGED));

@@ -1,12 +1,14 @@
 [CmdletBinding()]
-param()
+param([switch]$SkipDependencyInstall)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 foreach ($command in @('node','npm.cmd','cargo')) { if (-not (Get-Command $command -ErrorAction SilentlyContinue)) { throw "Required: $command" } }
 Push-Location (Join-Path $root 'source\src\app')
 try {
-    & npm.cmd ci
-    if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+    if (-not $SkipDependencyInstall) {
+        & npm.cmd ci
+        if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+    }
     & npm.cmd run typecheck
     if ($LASTEXITCODE -ne 0) { throw 'TypeScript check failed' }
     & npm.cmd run build:nobundle

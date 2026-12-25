@@ -33,6 +33,7 @@ const server = http.createServer((req, res) => {
   try {
     browser = await chromium.launch({ channel: 'chrome', headless: true });
     const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1440, height: 1000 } });
+    await page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copiedPath = text; } } }); });
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.getByRole('group', { name: 'Conversation actions' }).waitFor();
     await page.evaluate(fixture => {
@@ -56,6 +57,10 @@ const server = http.createServer((req, res) => {
     await dialog.getByRole('button', { name: '모든 폴더 접기', exact: true }).click();
     await dialog.locator('.code-workspace__file[title="src/main.py"]').waitFor({ state: 'hidden' });
     assert.equal(await dialog.getByRole('tab').count(), 7);
+    await dialog.getByRole('tab', { name: 'main.py', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '상대 경로 복사', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__copiedPath), 'src/main.py');
+    await page.getByRole('menu').waitFor({ state: 'hidden' });
     for (const file of files) {
       await dialog.getByRole('tab', { name: path.posix.basename(file.name), exact: true }).click();
       assert.equal(await dialog.locator('.code-workspace__source code').textContent(), file.content.replace(/\r\n/g, '\n'));
@@ -97,6 +102,71 @@ const server = http.createServer((req, res) => {
     await dialog.locator('.code-workspace__editor-main').waitFor({ state: 'hidden' });
     await dialog.getByRole('button', { name: '편집기 펼치기', exact: true }).click();
     await dialog.locator('.code-workspace__source code').waitFor();
+    await page.evaluate(() => {
+      const files = { '.hidden.txt': 'hidden', 'node_modules/dependency.txt': 'dep', 'image.bin': '\u0000binary' };
+      for (let index=0; index<1105; index++) files[`many/item-${String(index).padStart(4,'0')}.txt`] = '';
+      window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+        if (command === 'plugin:clipboard-manager|write_text') { if (window.__failClipboard) throw new Error('clipboard denied'); window.__copiedPath = args.text; return; }
+        if (command === 'select_project') return { id: 'directory-ui', path: 'C:\\directory-ui' };
+        if (command === 'list_project_files') return { files: Object.keys(files), directories: [], truncated: false };
+        if (command === 'read_project_file') return files[args.name];
+        if (command === 'list_project_directory') {
+          const prefix = args.name ? args.name + '/' : '';
+          const entries = new Map();
+          for (const path of Object.keys(files)) {
+            if (!path.startsWith(prefix)) continue;
+            const relative = path.slice(prefix.length);
+            const name = relative.split('/')[0];
+            entries.set(name, { name, path: prefix + name, kind: relative.includes('/') ? 'directory' : 'file' });
+          }
+          const sorted = [...entries.values()].sort((a,b) => a.name.localeCompare(b.name));
+          const result = sorted.slice(args.offset, args.offset + 200);
+          const next = args.offset + result.length;
+          return { entries: result, total: sorted.length, nextOffset: next < sorted.length ? next : null };
+        }
+        return [];
+      } };
+    });
+    await dialog.getByRole('button', { name: '편집', exact: true }).click();
+    await dialog.getByRole('button', { name: '프로젝트 폴더 열기', exact: true }).click();
+    await dialog.locator('.code-workspace__file[title=".hidden.txt"]').waitFor();
+    await dialog.locator('.code-workspace__file[title="image.bin"]').waitFor();
+    const hiddenFile = dialog.locator('.code-workspace__file[title=".hidden.txt"]');
+    await hiddenFile.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '파일 위치 경로 복사', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__copiedPath), 'C:\\directory-ui\\.hidden.txt');
+    await hiddenFile.click({ button: 'right' });
+    await page.keyboard.press('Escape');
+    await page.getByRole('menu').waitFor({ state: 'hidden' });
+    await hiddenFile.click({ button: 'right' });
+    await dialog.getByRole('button', { name: '코드 보기', exact: true }).click();
+    await page.getByRole('menu').waitFor({ state: 'hidden' });
+    await dialog.locator('summary[title="node_modules"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '파일 위치 경로 복사', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__copiedPath), 'C:\\directory-ui\\node_modules');
+    await dialog.locator('summary[title="node_modules"]').click();
+    await dialog.locator('.code-workspace__file[title="node_modules/dependency.txt"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '파일 위치 경로 복사', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__copiedPath), 'C:\\directory-ui\\node_modules\\dependency.txt');
+    await dialog.locator('header small').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '파일 위치 경로 복사', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__copiedPath), 'C:\\directory-ui');
+    await dialog.locator('.code-workspace__file[title="node_modules/dependency.txt"]').waitFor();
+    await page.evaluate(() => { window.__failClipboard = true; });
+    await hiddenFile.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '파일 위치 경로 복사', exact: true }).click();
+    await require('@playwright/test').expect(dialog.locator('.code-workspace__status')).toContainText('경로 복사 실패');
+    await page.evaluate(() => { window.__failClipboard = false; });
+    await dialog.locator('summary[title="many"]').click();
+    const many = dialog.locator('[data-directory="many"]');
+    await require('@playwright/test').expect(many.locator('.code-workspace__file')).toHaveCount(200);
+    while (await many.getByRole('button', { name: /^더 보기/ }).count()) {
+      const count = await many.locator('.code-workspace__file').count();
+      await many.getByRole('button', { name: /^더 보기/ }).click();
+      await require('@playwright/test').expect.poll(() => many.locator('.code-workspace__file').count()).toBeGreaterThan(count);
+    }
+    assert.equal(await many.locator('.code-workspace__file').count(), 1105);
+    await page.screenshot({ path: path.join(evidence, 'all-directory-entries.png') });
     console.log('Code workspace: seven file formats, tabs/source, UTF-8 local import, editing/Ctrl+S bytes, retained drafts, sandboxed HTML/CSS preview and script isolation passed.');
   } finally {
     if (browser) await browser.close();

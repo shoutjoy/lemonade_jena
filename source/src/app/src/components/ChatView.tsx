@@ -1,4 +1,6 @@
 import GeneratedFiles from './GeneratedFiles';
+import CodeSelectionAttachment from './CodeSelectionAttachment';
+import { IMPORT_CODE_SELECTION, beginDocumentStream, insertDocument, codeSelectionPrompt, parseCodeSelection, type CodeSelection } from '../features/chatHistory/codeSelection';
 import FileDownloadButton from './FileDownloadButton';
 import ProjectWorkspace from './ProjectWorkspace';
 import { useProject } from '../features/chatHistory/projectWorkspace';
@@ -115,6 +117,8 @@ import {
 } from '../features/videoGeneration/videoJob';
 
 interface Message {
+  codeSelection?: CodeSelection;
+  agentFile?: { projectId: string; name: string };
   role: 'user' | 'assistant';
   content: string;
   images?: string[];  // transient display/vision representations, never persisted
@@ -359,6 +363,8 @@ function normalizeConversation(raw: unknown, stableId?: string): Conversation | 
     .map(m => ({
       role: m.role === 'assistant' ? 'assistant' as const : 'user' as const,
       content: typeof m.content === 'string' ? m.content : '',
+      codeSelection: parseCodeSelection(m.codeSelection),
+      agentFile: m.agentFile && typeof m.agentFile === 'object' && typeof (m.agentFile as { projectId?: unknown }).projectId === 'string' && typeof (m.agentFile as { name?: unknown }).name === 'string' ? m.agentFile as { projectId: string; name: string } : undefined,
       thinking: typeof m.thinking === 'string' ? m.thinking : undefined,
       stats: m.stats as ChatCompletionStats | undefined,
       toolCalls: Array.isArray(m.toolCalls) ? m.toolCalls as ToolCallEntry[] : undefined,
@@ -1088,7 +1094,14 @@ const ChatView: React.FC<ChatViewProps> = ({
   modelSelectionEpochRef.current = modelSelectionEpoch;
   const [incomingPrompt] = useState(readBrowserPromptDraft);
   const [inputValue, setInputValue] = useState(incomingPrompt);
+  const [pendingCodeSelection, setPendingCodeSelection] = useState<CodeSelection>();
+  useEffect(() => { setPendingCodeSelection(undefined); }, [activeId]);
   const project = useProject();
+  const [agentFile, setAgentFile] = useState<{ projectId: string; name: string }>();
+  const [documentInput, setDocumentInput] = useState<'off' | 'cursor' | 'append'>('off');
+  const [documentStatus, setDocumentStatus] = useState('');
+  const documentStreams = useRef(new Map<string, Awaited<ReturnType<typeof beginDocumentStream>>>());
+  useEffect(() => { setAgentFile(undefined); }, [project?.id]);
   const [automaticResearchOptions, setAutomaticResearchOptions] = useState<ResearchOptions>({ academic: false, web: false });
   const [writingStyle, setWritingStyle] = useState<WritingStyle>(loadWritingStyle);
   const [researchBusy, setResearchBusy] = useState(false);
@@ -1188,9 +1201,23 @@ const ChatView: React.FC<ChatViewProps> = ({
   const threadFollowBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
+    const receive = (event: Event) => {
+      const selection = parseCodeSelection((event as CustomEvent).detail);
+      if (!selection) return;
+      setPendingCodeSelection(selection);
+      setAgentFile(undefined);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    };
+    window.addEventListener(IMPORT_CODE_SELECTION, receive);
+    return () => window.removeEventListener(IMPORT_CODE_SELECTION, receive);
+  }, []);
+  useEffect(() => {
     const discuss = (event: Event) => {
       const detail = (event as CustomEvent<{ name: string; projectId: string }>).detail;
       if (!detail || detail.projectId !== project?.id || typeof detail.name !== 'string') return;
+      setAgentFile(detail);
+      setPendingCodeSelection(undefined);
+      setDocumentInput('off');
       setInputValue(current => `${current.trim() ? current.trim() + '\n\n' : ''}프로젝트의 ${JSON.stringify(detail.name)} 파일을 읽고 다음 내용을 수정해 주세요:\n`);
       requestAnimationFrame(() => inputRef.current?.focus());
     };
@@ -2343,6 +2370,11 @@ const ChatView: React.FC<ChatViewProps> = ({
 
   // Streaming hook — owns token buffer, flush interval, abort controllers
   const handleStreamDone = useCallback((convoId: string, stats: ChatCompletionStats, toolCalls?: ToolCallEntry[], warning?: string) => {
+    const documentStream = documentStreams.current.get(convoId);
+    documentStreams.current.delete(convoId);
+    if (documentStream) void documentStream.update(stats.content).then(() => {
+      documentStream.end(); setDocumentStatus('실시간 입력 완료 · 편집기에서 확인 후 저장하세요.');
+    }).catch(error => { documentStream.end(); setDocumentStatus(String(error)); });
     const model = streamModelsRef.current[convoId] || null;
     delete streamModelsRef.current[convoId];
     const artifacts = collectToolArtifacts(toolCalls);
@@ -2385,6 +2417,8 @@ const ChatView: React.FC<ChatViewProps> = ({
   }, [speakWithPinnedTts, trackGeneratedMediaUrl, updateConversation]);
 
   const handleStreamError = useCallback((convoId: string, message: string) => {
+    documentStreams.current.get(convoId)?.end();
+    documentStreams.current.delete(convoId);
     const model = streamModelsRef.current[convoId] || null;
     delete streamModelsRef.current[convoId];
     appendAssistantMessage(convoId, {
@@ -2433,6 +2467,14 @@ const ChatView: React.FC<ChatViewProps> = ({
   const streamingThinking = currentStream?.thinking || '';
   const streamingToolStatus = currentStream?.toolStatus || '';
   const streamingToolCalls = currentStream?.toolCalls || [];
+  useEffect(() => {
+    if (!activeId || !streamingContent) return;
+    const session = documentStreams.current.get(activeId);
+    if (session) void session.update(streamingContent).catch(error => {
+      session.end(); documentStreams.current.delete(activeId); setDocumentStatus(String(error));
+    });
+  }, [activeId, streamingContent]);
+  useEffect(() => () => { documentStreams.current.forEach(session => session.end()); documentStreams.current.clear(); }, []);
   const currentLiveStats = activeId ? streaming.getLiveStats(activeId) : undefined;
 
   const clearModelPreparation = useCallback((convoId: string) => {
@@ -2928,6 +2970,9 @@ const ChatView: React.FC<ChatViewProps> = ({
     }
     const model = streamModelsRef.current[activeId] || currentModelSnapshot;
     const partial = streaming.stop(activeId);
+    const documentStream = documentStreams.current.get(activeId);
+    documentStreams.current.delete(activeId);
+    if (documentStream) void documentStream.update(partial?.content || '').then(() => documentStream.end()).catch(error => { documentStream.end(); setDocumentStatus(String(error)); });
     delete streamModelsRef.current[activeId];
     if (partial) {
       updateConversation(activeId, c => ({
@@ -3505,7 +3550,7 @@ ${finalText}`
     priorMessages = requestHistory(priorMessages, userMessage);
     const images = userMessage.images?.length ? [...userMessage.images] : undefined;
     const hasImages = !!images?.length;
-    const allowTools = !continuation && !hasBrowserPromptContext([...priorMessages, userMessage]);
+    const allowTools = !continuation && !userMessage.codeSelection && !hasBrowserPromptContext([...priorMessages, userMessage]);
     const collectionInfo = currentKnownModelInfo && isCollectionModel(currentKnownModelInfo) ? currentKnownModelInfo : null;
 
     if (appendUserToConversation) {
@@ -3544,7 +3589,7 @@ ${finalText}`
     }
 
     let requestModelName = currentModel || modelSnapshot.name;
-    let requestText = text;
+    let requestText = text + (userMessage.codeSelection ? await codeSelectionPrompt(userMessage.codeSelection) : '');
     let requestImages = images;
     let includeDirectAudioParts = canUseAudioInput && modeSupportsChatCompletions && audioFiles.length > 0;
     const chatTargetName = collectionInfo && allowTools
@@ -3648,7 +3693,11 @@ ${finalText}`
       }
     }
 
-    const activeToolRuntimes = [omniRuntime, selectedMcpRuntime, allowTools ? buildFileRuntime(conversationMarkdown({ title: 'Conversation', updatedAt: Date.now(), messages: [...priorMessages, userMessage] }), project) : null].filter(
+    if (userMessage.agentFile && userMessage.agentFile.projectId !== project?.id) {
+      appendAssistantMessage(convoId, { content: '지정한 파일의 프로젝트가 연결되어 있지 않습니다. 프로젝트를 연결하고 파일을 다시 지정하세요.', model: modelSnapshot, isError: true });
+      return;
+    }
+    const activeToolRuntimes = [userMessage.agentFile ? null : omniRuntime, userMessage.agentFile ? null : selectedMcpRuntime, allowTools ? buildFileRuntime(conversationMarkdown({ title: 'Conversation', updatedAt: Date.now(), messages: [...priorMessages, userMessage] }), project, userMessage.agentFile?.name) : null].filter(
       (runtime): runtime is ChatToolRuntime => !!runtime && runtime.tools.length > 0,
     );
     let toolRuntime: ChatToolRuntime | null = activeToolRuntimes[0] || null;
@@ -3734,6 +3783,10 @@ ${index}`;
     }
 
     streamModelsRef.current[convoId] = modelSnapshot;
+    if (documentInput !== 'off') {
+      try { documentStreams.current.set(convoId, await beginDocumentStream(documentInput)); setDocumentStatus('답변을 문서에 실시간 입력합니다.'); }
+      catch (error) { setDocumentStatus(String(error)); }
+    }
     await streaming.send(convoId, requestModelName, chatMessages, toolRuntime, continuation ? 'off' : thinkingMode);
   }, [
     appendAssistantMessage,
@@ -3748,6 +3801,7 @@ ${index}`;
     canUseAudioInput,
     persistMcpEnabled,
     project,
+    documentInput,
     selectedMcpServerIds,
     selectedMcpToolNames,
     hasImageTools,
@@ -3873,6 +3927,8 @@ ${index}`;
     let userMessage: Message = {
       role: 'user',
       content: text || (audioFiles[0] ? `Audio file: ${audioFiles[0].name}` : ''),
+      codeSelection: !isExternalPrompt && modeSupportsChatCompletions ? pendingCodeSelection : undefined,
+      agentFile: !isExternalPrompt && modeSupportsChatCompletions && !pendingCodeSelection && agentFile?.projectId === project?.id ? agentFile : undefined,
       images: hasImages ? pendingImages.map(image => image.preview) : undefined,
       imageIds,
       imageMessageId,
@@ -3907,6 +3963,7 @@ ${index}`;
     }
 
     if (overrideText === undefined) setInputValue('');
+    setPendingCodeSelection(undefined);
     setPendingImages([]);
     setPendingAudioFiles([]);
     if (!isExternalPrompt) void speakWithPinnedTts(text, 'user');
@@ -4770,6 +4827,7 @@ ${index}`;
                 <MessageBubble
                   key={`${activeId}:${i}`}
                   message={msg}
+                  codeTarget={msg.role === 'assistant' ? messages.slice(0, i).reverse().find(message => message.role === 'user')?.codeSelection : undefined}
                   markdownContent={markdownExports[i]}
                   activeModel={currentModelSnapshot}
                   userLabel="You"
@@ -4914,6 +4972,8 @@ ${index}`;
       {/* Composer */}
       <div aria-live="polite" aria-atomic="true" className="sr-only">{unloadAnnouncement}</div>
       <div className="composer" onDrop={handleDrop} onDragOver={handleDragOver}>
+        {agentFile?.projectId === project?.id && agentFile && <div className="code-selection-attachment" role="group" aria-label="에이전트 수정 대상 파일"><strong>파일 에이전트 · {agentFile.name}</strong><button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => setAgentFile(undefined)}>지정 해제</button><small>요청하면 지정 파일을 읽고 직접 수정·저장합니다.</small></div>}
+        {pendingCodeSelection && <CodeSelectionAttachment selection={pendingCodeSelection} onRemove={() => setPendingCodeSelection(undefined)} />}
         <div className="composer__toolbar">
           {(modelPickerOptions.length > 0 || modelPickerOpen) && (
             <div className="composer__model-picker" ref={modelPickerRef}>
@@ -5976,6 +6036,7 @@ ${index}`;
           </label>
         </div>} />}
         {modeSupportsChatCompletions && <ProjectWorkspace disabled={isBusy} />}
+        {modeSupportsChatCompletions && <div className="composer__writing-style"><label>실시간 입력 <select aria-label="문서 실시간 입력" value={documentInput} disabled={isBusy} onChange={event => { setDocumentInput(event.target.value as 'off' | 'cursor' | 'append'); if (event.target.value !== 'off') setAgentFile(undefined); }}><option value="off">사용 안 함</option><option value="cursor">← 커서 위치</option><option value="append">| 가장 아래 부분 입력</option></select></label><small>열린 문서에 다음 답변을 생성하며 입력합니다. 확인 후 저장하세요.</small>{documentStatus && <span role="status">{documentStatus}</span>}</div>}
         <div className="composer__hint">{composerHint}</div>
         {toolsUnavailable && (
           <div className="composer__hint" role="status">
@@ -6353,7 +6414,7 @@ const CopyButton: React.FC<{ text: string; disabled?: boolean; label?: string }>
   );
 };
 
-const MessageBubble: React.FC<{ message: Message; markdownContent?: string; activeModel: ModelSnapshot | null; userLabel: string; defaultThinkingOpen?: boolean; onOptionSelect?: (text: string) => void; onRetry?: () => void; onSpeak?: () => void; onEditUser?: (text: string) => void; onResendUser?: () => void; onDeleteUser?: () => void; onContinue?: () => void; actionsDisabled?: boolean; onResumeVideo?: () => void; onBranch?: () => void }> = ({ message, markdownContent, activeModel, userLabel, defaultThinkingOpen = false, onOptionSelect, onRetry, onSpeak, onEditUser, onResendUser, onDeleteUser, onContinue, actionsDisabled, onResumeVideo, onBranch }) => {
+const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; markdownContent?: string; activeModel: ModelSnapshot | null; userLabel: string; defaultThinkingOpen?: boolean; onOptionSelect?: (text: string) => void; onRetry?: () => void; onSpeak?: () => void; onEditUser?: (text: string) => void; onResendUser?: () => void; onDeleteUser?: () => void; onContinue?: () => void; actionsDisabled?: boolean; onResumeVideo?: () => void; onBranch?: () => void }> = ({ message, codeTarget, markdownContent, activeModel, userLabel, defaultThinkingOpen = false, onOptionSelect, onRetry, onSpeak, onEditUser, onResendUser, onDeleteUser, onContinue, actionsDisabled, onResumeVideo, onBranch }) => {
   const { t } = useI18n();
   const [thinkingOpen, setThinkingOpen] = useState(defaultThinkingOpen);
   const [isEditing, setIsEditing] = useState(false);
@@ -6361,6 +6422,11 @@ const MessageBubble: React.FC<{ message: Message; markdownContent?: string; acti
   const [failedImageIndex, setFailedImageIndex] = useState<number | null>(null);
   const [markdownSaveStatus, setMarkdownSaveStatus] = useState('');
   const [markdownSaving, setMarkdownSaving] = useState(false);
+  const [documentInsertStatus, setDocumentInsertStatus] = useState('');
+  const insertAnswer = async (mode: 'cursor' | 'replace') => {
+    try { await insertDocument(message.content, mode); setDocumentInsertStatus('문서에 답변을 넣었습니다. 편집기에서 확인 후 저장하세요.'); }
+    catch (error) { setDocumentInsertStatus(String(error)); }
+  };
 
   useEffect(() => {
     if (!isEditing) setEditDraft(message.content || '');
@@ -6384,6 +6450,7 @@ const MessageBubble: React.FC<{ message: Message; markdownContent?: string; acti
         <div className="message__avatar">{userLabel.charAt(0).toUpperCase()}</div>
         <div className="message__body">
           <div className="message__author">{userLabel}</div>
+          {message.codeSelection && <CodeSelectionAttachment selection={message.codeSelection} />}
           {message.images && message.images.length > 0 && (
             <div className="message__images">
               {message.images.map((src, i) => (
@@ -6458,7 +6525,8 @@ const MessageBubble: React.FC<{ message: Message; markdownContent?: string; acti
         )}
         {message.toolCalls && <ToolCallsDisplay calls={message.toolCalls} onOptionSelect={onOptionSelect} />}
         {message.content && <MarkdownMessage content={message.content} onOptionSelect={onOptionSelect} />}
-        <GeneratedFiles files={uniqueFiles([
+        {message.content && !message.isError && <div className="message__actions" aria-label="답변 문서 넣기"><span>문서 넣기</span><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('cursor')}>← 커서 위치</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('replace')}>선택 영역 대체</button>{documentInsertStatus && <span role="status">{documentInsertStatus}</span>}</div>}
+        <GeneratedFiles codeTarget={codeTarget} disabled={actionsDisabled} files={uniqueFiles([
           ...codeFiles(message.content || ''),
           ...(message.toolCalls || []).filter(call => call.status === 'done').flatMap(call => {
             try { return call.generatedFiles ? validateFiles(call.generatedFiles) : []; } catch { return []; }

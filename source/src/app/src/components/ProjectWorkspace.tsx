@@ -62,7 +62,7 @@ export default function ProjectWorkspace({ disabled }: { disabled: boolean }) {
     </div>
     {project && <>
       <p className="project-workspace__path">{project.path}</p>
-      <p>숨김 파일·의존성·빌드 폴더는 목록에서 제외됩니다. UTF-8 텍스트 파일을 편집할 수 있습니다.</p>
+      <p>아래 간단 목록은 축약됩니다. Explorer에서는 숨김 항목·의존성·빌드 폴더를 포함해 모든 항목을 탐색할 수 있습니다.</p>
       <div className="project-workspace__actions">
         <select aria-label="프로젝트 파일" value={original !== null ? name : ''} disabled={locked} onChange={e => {
           const filename = e.target.value;

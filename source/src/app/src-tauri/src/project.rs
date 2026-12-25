@@ -205,6 +205,9 @@ fn checked_path(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
+    if !fs::metadata(path).map_err(error)?.is_file() {
+        return Err("일반 텍스트 파일만 편집할 수 있습니다.".into());
+    }
     let mut bytes = Vec::new();
     fs::File::open(path)
         .map_err(error)?
@@ -361,6 +364,60 @@ pub(crate) fn list_project_files(
     Ok(result)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DirectoryEntry {
+    name: String,
+    path: String,
+    kind: String,
+    blocked_reason: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DirectoryPage {
+    entries: Vec<DirectoryEntry>,
+    total: usize,
+    next_offset: Option<usize>,
+}
+
+fn directory_page(root: &Path, name: &str, offset: usize, limit: usize) -> Result<DirectoryPage, String> {
+    if root.canonicalize().map_err(error)? != root { return Err("프로젝트 경로가 변경되었습니다. 폴더를 다시 선택해 주세요.".into()); }
+    let directory = if name.is_empty() { root.to_path_buf() } else { checked_path(root, name)? };
+    let mut entries = fs::read_dir(&directory).map_err(error)?.collect::<Result<Vec<_>, _>>().map_err(error)?;
+    entries.sort_by_key(|entry| entry.file_name());
+    let total = entries.len();
+    let limit = limit.clamp(1, 500);
+    let mut result = Vec::new();
+    for entry in entries.into_iter().skip(offset).take(limit) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path().strip_prefix(root).map_err(error)?.to_string_lossy().replace('\\', "/");
+        let metadata = fs::symlink_metadata(entry.path());
+        let (kind, mut blocked_reason) = match metadata {
+            Ok(metadata) => {
+                let kind = if metadata.file_type().is_symlink() { "link" } else if metadata.is_dir() { "directory" } else if metadata.is_file() { "file" } else { "other" };
+                (kind.to_string(), None)
+            }
+            Err(e) => ("other".into(), Some(error(e))),
+        };
+        if let Err(e) = checked_path(root, &path) { blocked_reason = Some(e); }
+        if kind == "other" && blocked_reason.is_none() { blocked_reason = Some("일반 파일이나 폴더가 아닌 항목입니다.".into()); }
+        result.push(DirectoryEntry { name, path, kind, blocked_reason });
+    }
+    let end = offset.saturating_add(result.len());
+    Ok(DirectoryPage { entries: result, total, next_offset: if end < total { Some(end) } else { None } })
+}
+
+#[tauri::command]
+pub(crate) fn list_project_directory(
+    state: tauri::State<'_, Projects>,
+    id: String,
+    name: String,
+    offset: usize,
+) -> Result<DirectoryPage, String> {
+    directory_page(&root(&state, &id)?, &name, offset, 200)
+}
+
 #[tauri::command]
 pub(crate) fn read_project_file(
     state: tauri::State<'_, Projects>,
@@ -474,6 +531,37 @@ mod tests {
         let resolved = dir.canonicalize().unwrap();
         assert!(resolved.starts_with(&allowed) && resolved != allowed);
         fs::remove_dir_all(resolved).unwrap();
+    }
+    #[test]
+    fn directory_pages_include_every_kind_without_recursive_limits() {
+        let dir = test_directory("pages");
+        for name in [".git", "node_modules", "target", "dist", "models", "__pycache__"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("visible.txt"), "contents").unwrap();
+        }
+        fs::write(dir.join(".env"), "fixture-only=true").unwrap();
+        fs::write(dir.join("image.bin"), [0, 255, 1]).unwrap();
+        for index in 0..1100 { fs::write(dir.join(format!("item-{index:04}.txt")), "").unwrap(); }
+        let mut all = vec![];
+        let mut offset = 0;
+        loop {
+            let page = directory_page(&dir, "", offset, 200).unwrap();
+            assert!(page.entries.len() <= 200);
+            assert_eq!(page.total, 1108);
+            all.extend(page.entries);
+            if let Some(next) = page.next_offset { assert!(next > offset); offset = next; } else { break; }
+        }
+        assert_eq!(all.len(), 1108);
+        for name in [".env", ".git", "node_modules", "target", "dist", "models", "__pycache__", "image.bin", "item-1099.txt"] {
+            assert!(all.iter().any(|entry| entry.name == name), "{name}");
+        }
+        assert_eq!(directory_page(&dir, "node_modules", 0, 200).unwrap().entries[0].path, "node_modules/visible.txt");
+        let deep = (0..18).map(|i| format!("level-{i}")).collect::<Vec<_>>().join("/");
+        fs::create_dir_all(dir.join(&deep)).unwrap();
+        fs::write(dir.join(&deep).join("deep.txt"), "deep").unwrap();
+        assert_eq!(directory_page(&dir, &deep, 0, 200).unwrap().entries[0].name, "deep.txt");
+        assert!(directory_page(&dir, "../escape", 0, 200).is_err());
+        remove_test_directory(dir);
     }
     #[test]
     fn project_creation_edit_conflict_and_paths() {
