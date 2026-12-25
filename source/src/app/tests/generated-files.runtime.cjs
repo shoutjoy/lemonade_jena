@@ -111,6 +111,12 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
   assert.equal(conflict.error, true);
   assert.match(JSON.parse(conflict.content).error, /File changed externally/);
   assert.equal(changeEvents, editChangeEvents);
+  nativeInvoke = async command => command === 'read_project_file' ? '' : null;
+  const emptyRuntime = buildFileRuntime('', project, 'empty.txt');
+  const emptyCall = (name, args) => emptyRuntime.execute({ id: 'empty', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+  await emptyCall('read_project_file', { name: 'empty.txt' });
+  assert.equal(JSON.parse((await emptyCall('edit_project_file', { name: 'empty.txt', oldText: '', newText: 'new content' })).content).status, 'saved');
+  assert.equal((await emptyCall('edit_project_file', { name: 'empty.txt', oldText: '', newText: 'unsafe' })).error, true);
   console.log('Generated files: paths, UTF-8 ZIP/CRC interoperability, tools, persistence, browser download passed.');
   console.log('Project tools: selected-folder catalog, list/read/edit/create routing, original content, native errors and refresh events passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

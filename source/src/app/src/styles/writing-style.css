@@ -25,3 +25,16 @@
   outline: 2px solid var(--accent-fg);
   outline-offset: 2px;
 }
+
+.composer__document-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  white-space: normal;
+}
+
+.composer__document-input label { flex-wrap: wrap; }
+.composer__document-input small { flex: 1 1 240px; color: var(--text-secondary); }
+.composer__document-input > [role=status] { flex-basis: 100%; color: var(--text-secondary); overflow-wrap: anywhere; }

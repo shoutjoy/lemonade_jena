@@ -6036,7 +6036,7 @@ ${index}`;
           </label>
         </div>} />}
         {modeSupportsChatCompletions && <ProjectWorkspace disabled={isBusy} />}
-        {modeSupportsChatCompletions && <div className="composer__writing-style"><label>실시간 입력 <select aria-label="문서 실시간 입력" value={documentInput} disabled={isBusy} onChange={event => { setDocumentInput(event.target.value as 'off' | 'cursor' | 'append'); if (event.target.value !== 'off') setAgentFile(undefined); }}><option value="off">사용 안 함</option><option value="cursor">← 커서 위치</option><option value="append">| 가장 아래 부분 입력</option></select></label><small>열린 문서에 다음 답변을 생성하며 입력합니다. 확인 후 저장하세요.</small>{documentStatus && <span role="status">{documentStatus}</span>}</div>}
+        {modeSupportsChatCompletions && <div className="composer__writing-style composer__document-input"><label>실시간 입력 <select aria-label="문서 실시간 입력" value={documentInput} disabled={isBusy} onChange={event => { setDocumentInput(event.target.value as 'off' | 'cursor' | 'append'); if (event.target.value !== 'off') setAgentFile(undefined); }}><option value="off">사용 안 함</option><option value="cursor">← 커서 위치</option><option value="append">| 가장 아래 부분 입력</option></select></label><small>열린 문서에 다음 답변을 생성하며 입력합니다. 확인 후 저장하세요.</small>{documentStatus && <span role="status">{documentStatus}</span>}</div>}
         <div className="composer__hint">{composerHint}</div>
         {toolsUnavailable && (
           <div className="composer__hint" role="status">
