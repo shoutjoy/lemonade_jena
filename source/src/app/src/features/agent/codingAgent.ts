@@ -1,4 +1,4 @@
-import { api, type ChatMessage } from '../../api';
+import { api, type ChatMessage, type AgentStats } from '../../api';
 import { buildFileRuntime } from '../../tools/fileTools';
 import { createSelectionAgent } from '../../tools/selectionAgent';
 import { codeSelectionPrompt, selectionText, type CodeSelection } from '../chatHistory/codeSelection';
@@ -8,7 +8,7 @@ import { listProjectFiles, readProjectFile, writeProjectFiles, type Project, typ
 export type AgentEvent = { kind: 'status' | 'message' | 'tool' | 'change' | 'error'; text: string; name?: string; before?: string; after?: string; selection?: CodeSelection; undoSelection?: CodeSelection };
 export type AgentMode = 'edit' | 'review' | 'plan';
 type Call = NonNullable<ChatMessage['tool_calls']>[number];
-type Options = { model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };
+type Options = { onStats?: (stats: AgentStats) => void; model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };
 const check = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError'); };
 
 function callsOf(message: ChatMessage): Call[] {
@@ -24,7 +24,7 @@ function callsOf(message: ChatMessage): Call[] {
   return calls;
 }
 
-export async function probeAgentModel(model: string, signal: AbortSignal): Promise<string> {
+export async function probeAgentModel(model: string, signal: AbortSignal, onStats?: (stats: AgentStats) => void): Promise<string> {
   check(signal);
   const challenge = crypto.randomUUID();
   const tools = [{ type: 'function', function: { name: 'agent_capability_check', description: 'Return the supplied challenge unchanged.', parameters: { type: 'object', properties: { challenge: { type: 'string' } }, required: ['challenge'], additionalProperties: false } } }];
@@ -32,7 +32,7 @@ export async function probeAgentModel(model: string, signal: AbortSignal): Promi
     { role: 'system', content: 'Call agent_capability_check with the user challenge using a structured tool call. After the tool returns, reply only with the receipt from its result. Do not print tool JSON as text.' },
     { role: 'user', content: challenge },
   ];
-  const first = await api.agentCompletion(model, messages, tools, signal);
+  const first = await api.agentCompletion(model, messages, tools, signal, onStats);
   check(signal);
   const calls = callsOf(first.message);
   if (calls.length !== 1 || calls[0].function.name !== 'agent_capability_check' || JSON.parse(calls[0].function.arguments).challenge !== challenge) {
@@ -40,7 +40,7 @@ export async function probeAgentModel(model: string, signal: AbortSignal): Promi
   }
   const receipt = `verified-${crypto.randomUUID()}`;
   messages.push(first.message, { role: 'tool', tool_call_id: calls[0].id, content: JSON.stringify({ receipt }) });
-  const second = await api.agentCompletion(model, messages, tools, signal);
+  const second = await api.agentCompletion(model, messages, tools, signal, onStats);
   check(signal);
   if (callsOf(second.message).length || typeof second.message.content !== 'string'
     || !second.message.content.includes(receipt) || second.message.content.length > receipt.length + 80) throw new Error('도구 결과를 읽고 이어서 응답하는 검사에 실패했습니다. 다른 도구 호출 지원 모델 또는 백엔드를 선택하세요.');
@@ -50,7 +50,7 @@ export async function probeAgentModel(model: string, signal: AbortSignal): Promi
 const commandTool = { type: 'function', function: { name: 'run_project_command', description: 'Request user approval to execute a shell command in the project directory. Windows: PowerShell, other systems: sh. 60 second timeout, bounded output. Use for tests/builds, report failures and repair code. Shell is NOT sandboxed to the project.', parameters: { type: 'object', properties: { command: { type: 'string', maxLength: 8000 } }, required: ['command'], additionalProperties: false } } };
 
 async function runSelectedAgent(options: Options, selection: CodeSelection): Promise<void> {
-  const { model, task, signal, onEvent, mode = 'edit' } = options;
+  const { model, task, signal, onEvent, onStats, mode = 'edit' } = options;
   const agent = createSelectionAgent(selection);
   await agent.verify();
   const original = await selectionText(selection);
@@ -67,7 +67,7 @@ async function runSelectedAgent(options: Options, selection: CodeSelection): Pro
     check(signal);
     if (JSON.stringify(messages).length > 20000) throw new Error('선택 영역 작업의 컨텍스트 한도를 초과했습니다. 작은 영역으로 다시 지정하세요.');
     onEvent({ kind: 'status', text: `선택 영역 ${selection.name} · ${turn + 1}/12단계` });
-    const { message } = await api.agentCompletion(model, messages, tools, signal);
+    const { message } = await api.agentCompletion(model, messages, tools, signal, onStats);
     check(signal);
     const calls = callsOf(message);
     if (typeof message.content === 'string' && message.content.trim()) onEvent({ kind: 'message', text: message.content });
@@ -99,14 +99,14 @@ async function runSelectedAgent(options: Options, selection: CodeSelection): Pro
 }
 
 export async function runCodingAgent(options: Options): Promise<void> {
-  const { model, project, task, signal, onEvent, approveCommand, selection, mode = 'edit', allowCommands = true } = options;
+  const { model, project, task, signal, onEvent, onStats, approveCommand, selection, mode = 'edit', allowCommands = true } = options;
   if (!task.trim()) throw new Error('수행할 작업을 입력하세요.');
   if (!window.__TAURI_INTERNALS__) throw new Error('코딩 에이전트는 데스크톱 앱에서 사용할 수 있습니다.');
   if (selection && options.targetFile) throw new Error('파일과 선택 영역 중 하나만 지정하세요.');
   if (selection) await createSelectionAgent(selection).verify();
   if (!project && !selection) throw new Error('프로젝트 폴더 또는 편집기 선택 영역을 지정하세요.');
   onEvent({ kind: 'status', text: '모델의 실제 도구 호출과 후속 응답을 검사합니다.' });
-  onEvent({ kind: 'status', text: await probeAgentModel(model, signal) });
+  onEvent({ kind: 'status', text: await probeAgentModel(model, signal, onStats) });
   if (selection) return runSelectedAgent(options, selection);
   if (!project) throw new Error('프로젝트 폴더를 선택하세요.');
   const targetFile = options.targetFile ? validateFiles([{ name: options.targetFile, content: '' }])[0].name : undefined;
@@ -197,7 +197,7 @@ export async function runCodingAgent(options: Options): Promise<void> {
     check(signal);
     if (JSON.stringify(messages).length > 20000) throw new Error('작업 컨텍스트 한도를 초과했습니다. 저장된 변경을 확인하고 더 작은 작업으로 이어가세요.');
     onEvent({ kind: 'status', text: `작업 단계 ${turn + 1}/24` });
-    const { message } = await api.agentCompletion(model, messages, tools, signal);
+    const { message } = await api.agentCompletion(model, messages, tools, signal, onStats);
     check(signal);
     const calls = callsOf(message);
     if (typeof message.content === 'string' && message.content.trim()) onEvent({ kind: 'message', text: message.content });

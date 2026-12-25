@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { ModelInfo } from '../api';
+import type { ModelInfo, AgentStats } from '../api';
 import { capabilityFromModelInfo } from '../modelCapabilities';
 import { probeAgentModel, runCodingAgent, type AgentEvent, type AgentMode } from '../features/agent/codingAgent';
 import { activeProjectFile, listProjectFiles, PROJECT_FILES_CHANGED, useProject } from '../features/chatHistory/projectWorkspace';
@@ -17,9 +17,17 @@ type PendingCommand = { command: string; resolve: (approved: boolean) => void };
 export default function CodingAgentView({ isVisible, currentModel, serverModels, onBusyChange }: Props) {
   const project = useProject();
   const native = Boolean(window.__TAURI_INTERNALS__);
-  const [model, setModel] = useState(currentModel || '');
+  const [model, setModel] = useState('Qwen3.5-4B-GGUF');
   const [task, setTask] = useState('');
   const [busy, setBusy] = useState(false);
+  const [stats, setStats] = useState<AgentStats>();
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!busy) return;
+    const started = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [probe, setProbe] = useState('아직 검사하지 않았습니다. 실행 전 실제 도구 호출을 검사합니다.');
   const [pending, setPending] = useState<PendingCommand | null>(null);
@@ -90,10 +98,6 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   }, [isVisible, busy, project?.id]);
 
   useEffect(() => {
-    if (!model && !busy) setModel(currentModel || candidates[0]?.id || '');
-  }, [currentModel, model, busy, candidates]);
-
-  useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -127,6 +131,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     if (controller.current || !model || !native || (!checkOnly && (!(project || selection) || !submittedTask.trim()))) return;
     const active = new AbortController();
     controller.current = active;
+    setStats(undefined); setElapsed(0);
     setBusy(true);
     onBusyChange(true);
     if (!checkOnly) {
@@ -135,13 +140,14 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       setRunInfo({ model, task: submittedTask, scope: selection ? `${selection.name} ${selection.startLine}~${selection.endLine}줄` : targetFile || project?.path || '' });
       if (resultsRef.current) resultsRef.current.open = true;
     }
+    const updateStats = (value: AgentStats) => { if (mounted.current && !active.signal.aborted) setStats(value); };
     try {
       if (checkOnly) {
         setProbe('실제 모델의 구조화된 도구 호출과 결과 처리를 검사하고 있습니다…');
-        const detail = await probeAgentModel(model, active.signal);
+        const detail = await probeAgentModel(model, active.signal, updateStats);
         if (!active.signal.aborted) setProbe(detail);
       } else {
-        await runCodingAgent({ model, project, task: submittedTask.trim(), targetFile: targetFile || undefined, selection, mode, allowCommands, signal: active.signal, onEvent: append,
+        await runCodingAgent({ model, project, task: submittedTask.trim(), targetFile: targetFile || undefined, selection, mode, allowCommands, signal: active.signal, onEvent: append, onStats: updateStats,
           approveCommand: command => new Promise<boolean>(resolve => {
             if (active.signal.aborted || !mounted.current) { resolve(false); return; }
             const item = { command, resolve };
@@ -278,7 +284,16 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       </div>
       </details>
       <label className="coding-agent__input-label" htmlFor="coding-agent-task">작업 명령</label>
+      <div className={`coding-agent__command${busy ? ' coding-agent__command--busy' : ''}`} aria-busy={busy}>
       <textarea id="coding-agent-task" ref={inputRef} value={task} disabled={busy} onChange={event => setTask(event.target.value)} placeholder="예: 지정한 파일의 오류를 수정해줘. Ctrl+L로 선택한 부분만 수정할 수도 있습니다." rows={3} />
+      </div>
+      <div className="coding-agent__metrics" aria-label="작업 실행 통계">
+        <span role="status">{busy ? pending ? '명령 승인 대기' : '작업 진행 중' : stats ? '실행 종료' : '실행 대기'} · {elapsed}초</span>
+        <span>Context · {stats?.promptTokens == null ? stats ? '미제공' : busy ? '측정 중' : '—' : `${stats.promptTokens.toLocaleString()} tok`}</span>
+        <span>출력 · {stats?.outputTokens == null ? stats ? '미제공' : '—' : `${stats.outputTokens.toLocaleString()} tok`}</span>
+        <span>{stats?.speedSource === 'request' ? '요청 평균' : '생성 속도'} · {stats?.tokensPerSecond == null ? stats ? '미제공' : busy ? '측정 중' : '—' : `${stats.tokensPerSecond.toFixed(1)} tok/s`}</span>
+        <small>각 모델 응답 완료 시 갱신 · Context는 최근 요청의 입력 토큰 수</small>
+      </div>
       <div className="coding-agent__actions">
         <button className="btn btn--primary" type="submit" aria-label="작업 실행" aria-keyshortcuts="Control+Enter Meta+Enter" disabled={!canRun}><Icon name="play" size={15} /> 작업 실행 (Ctrl+Enter)</button>
         <button className="btn btn--ghost" type="button" disabled={!busy} onClick={stop}><Icon name="stop" size={15} /> 중지</button>

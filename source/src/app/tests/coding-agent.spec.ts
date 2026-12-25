@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const model = 'Mock-Coder-GGUF';
+const model = 'Qwen3.5-4B-GGUF';
 
 async function mockModel(page: Page) {
   await page.route(/\/api\/v1\/health(?:\?.*)?$/, route => route.fulfill({ json: {
@@ -252,7 +252,7 @@ test('native Agent probes tools, changes real project through host, approves com
 });
 
 
-test('Agent automatically selects a downloaded model beside the request input', async ({ page }) => {
+test('Agent defaults to Qwen3.5-4B-GGUF beside the request input', async ({ page }) => {
   await nativeProject(page, { 'app.js': 'old' });
   await mockModel(page);
   await page.route(/\/api\/v1\/health(?:\?.*)?$/, route => route.fulfill({ json: {

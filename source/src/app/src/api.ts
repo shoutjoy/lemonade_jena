@@ -510,6 +510,13 @@ export interface PullVariantsResult {
   gguf_metadata?: Record<string, unknown>;
 }
 
+export type AgentStats = {
+  promptTokens: number | null;
+  outputTokens: number | null;
+  tokensPerSecond: number | null;
+  speedSource: 'decode' | 'request';
+};
+
 export interface StatsData {
   input_tokens: number;
   output_tokens: number;
@@ -3079,7 +3086,9 @@ class LemonadeAPI {
 
   async agentCompletion(
     model: string, messages: ChatMessage[], tools: Record<string, unknown>[], signal: AbortSignal,
+    onStats?: (stats: AgentStats) => void,
   ): Promise<{ message: ChatMessage; finishReason: string }> {
+    const started = performance.now();
     const data = await this._json<Record<string, any>>('/api/v1/chat/completions', {
       method: 'POST', includeSessionHeaders: true, signal,
       body: { model, messages, tools, tool_choice: 'auto', stream: false, temperature: 0.2,
@@ -3089,6 +3098,20 @@ class LemonadeAPI {
     const choice = data.choices?.[0];
     if (!choice?.message || choice.message.role !== 'assistant') throw new Error('모델 응답 형식이 올바르지 않습니다.');
     if (!['stop', 'tool_calls'].includes(choice.finish_reason)) throw new Error(`모델 응답이 완료되지 않았습니다 (${choice.finish_reason}). 도구를 실행하지 않았습니다.`);
+    const count = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+    const prompt = count(data.usage?.prompt_tokens);
+    const processed = count(data.timings?.prompt_n);
+    const cached = count(data.timings?.cache_n);
+    const outputTokens = count(data.usage?.completion_tokens) ?? count(data.timings?.predicted_n);
+    const decodeSpeed = count(data.timings?.predicted_per_second);
+    const decodeMs = count(data.timings?.predicted_ms);
+    const seconds = (performance.now() - started) / 1000;
+    onStats?.({
+      promptTokens: prompt ?? (processed === null ? null : processed + (cached ?? 0)),
+      outputTokens,
+      tokensPerSecond: decodeSpeed ?? (outputTokens !== null && decodeMs !== null && decodeMs > 0 ? outputTokens / (decodeMs / 1000) : outputTokens !== null && seconds > 0 ? outputTokens / seconds : null),
+      speedSource: decodeSpeed !== null || (decodeMs !== null && decodeMs > 0) ? 'decode' : 'request',
+    });
     return { message: choice.message, finishReason: choice.finish_reason };
   }
 

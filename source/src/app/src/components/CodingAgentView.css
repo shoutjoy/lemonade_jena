@@ -89,3 +89,15 @@
 
 .coding-agent__input-label { display: block; margin: 8px 0; }
 .coding-agent__scroll > .coding-agent__target-actions { margin-bottom: 12px; }
+
+@property --agent-glow-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+.coding-agent__command { position: relative; isolation: isolate; border-radius: 9px; margin: 10px 0 12px; }
+.coding-agent__command textarea { position: relative; margin: 0; }
+.coding-agent__command--busy::before, .coding-agent__command--busy::after { content: ''; position: absolute; inset: -3px; border-radius: 12px; z-index: -1; pointer-events: none; background: conic-gradient(from var(--agent-glow-angle), #60a5fa, #a78bfa, #34d399, #60a5fa); animation: coding-agent-orbit 2.8s linear infinite; }
+.coding-agent__command--busy::before { inset: -5px; filter: blur(9px); opacity: .7; }
+.coding-agent__command--busy textarea:disabled { opacity: 1; color: var(--text-primary); -webkit-text-fill-color: var(--text-primary); }
+.coding-agent__metrics { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.coding-agent__metrics > span { padding: 4px 7px; border-radius: 5px; background: var(--bg-secondary, #242424); }
+.coding-agent__metrics > small { flex-basis: 100%; font-size: 11px; }
+@keyframes coding-agent-orbit { to { --agent-glow-angle: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .coding-agent__command--busy::before, .coding-agent__command--busy::after { animation: none; } }

@@ -47,7 +47,7 @@
 .code-workspace__numbers, .code-workspace__source, .code-workspace__textarea { box-sizing: border-box; margin: 0; padding: 14px 12px; font: 13px/1.65 Consolas, 'Courier New', monospace; tab-size: 2; white-space: pre; }
 .code-workspace__numbers { min-width: 55px; text-align: right; color: var(--text-tertiary); background: var(--surface-1); user-select: none; overflow: hidden; flex-shrink: 0; }
 .code-workspace__source, .code-workspace__textarea { flex: 1; width: 100%; min-width: 0; overflow: auto; background: var(--surface-base); color: var(--text-primary); border: 0; border-radius: 0; resize: none; outline-offset: -2px; }
-.code-workspace .code-workspace__source code.hljs { display: block; padding: 0; margin: 0; background: transparent; font: inherit; }
+.code-workspace .code-workspace__source code.hljs { display: block; padding: 0; margin: 0; overflow: visible; background: transparent; font: inherit; }
 .code-workspace footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-secondary); }
 .code-workspace__status { min-height: 23px; padding: 5px 12px; border-top: 1px solid var(--border); color: var(--accent); font-size: 12px; overflow-wrap: anywhere; }
 .code-workspace__preview { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 10px; gap: 8px; font-size: 12px; }
