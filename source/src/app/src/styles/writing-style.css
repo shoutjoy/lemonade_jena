@@ -36,5 +36,15 @@
 }
 
 .composer__document-input label { flex-wrap: wrap; }
+.composer__document-toggle { border: 1px solid var(--border-subtle); }
+.composer__document-toggle[aria-pressed=true] {
+  color: var(--accent-fg);
+  border-color: var(--accent-fg);
+  background: var(--surface-1);
+}
+.composer__document-toggle:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 2px;
+}
 .composer__document-input small { flex: 1 1 240px; color: var(--text-secondary); }
 .composer__document-input > [role=status] { flex-basis: 100%; color: var(--text-secondary); overflow-wrap: anywhere; }

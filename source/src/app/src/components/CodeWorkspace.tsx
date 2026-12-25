@@ -10,6 +10,7 @@ import '../styles/hljs-styles.css';
 import './CodeWorkspace.css';
 
 interface FileTab extends GeneratedFile { id: number; group?: number; original: string | null; project?: Project; source: 'project' | 'generated' | 'local' }
+interface SelectionTarget { tabId: number; content: string; start: number; end: number; undoRoot?: string }
 interface Tree { files: string[]; folders: Map<string, Tree> }
 let nextTab = 0;
 let nextGroup = 0;
@@ -64,7 +65,8 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
   const numbersRef = useRef<HTMLPreElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const sourceRef = useRef<HTMLElement>(null);
-  const selectionTargets = useRef(new Map<string, { tabId: number; content: string; start: number; end: number }>());
+  const selectionTargets = useRef(new Map<string, SelectionTarget>());
+  const selectionUndo = useRef(new Map<string, { target: SelectionTarget; after: string; nextId: string }>());
   const positions = useRef(new Map<number, { content: string; start: number; end: number }>());
   const streams = useRef(new Map<string, { tabId: number; expected: string; prefix: string; suffix: string }>());
   const [streamingTab, setStreamingTab] = useState<number | null>(null);
@@ -100,7 +102,11 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
     const edit = (event: Event) => {
       const request = (event as CustomEvent<DocumentEdit>).detail;
       try {
-        if (request.action === 'end') { streams.current.delete(request.id!); setStreamingTab(null); request.complete(); return; }
+        if (request.action === 'end') {
+          streams.current.delete(request.id!);
+          if (!streams.current.size) setStreamingTab(null);
+          request.complete(); return;
+        }
         if (request.action === 'update') {
           const stream = streams.current.get(request.id!);
           const file = stream && tabsRef.current.find(file => file.id === stream.tabId);
@@ -120,16 +126,22 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
         if (streams.current.size) throw new Error('실시간 입력이 끝난 후 다시 시도해 주세요.');
         const saved = positions.current.get(tab.id);
         if (saved && saved.content !== tab.content && request.mode !== 'append') throw new Error('문서가 변경되었습니다. 커서나 선택 영역을 다시 지정해 주세요.');
-        const start = request.mode === 'append' ? tab.content.length : saved?.start ?? 0;
+        const cursor = saved?.start ?? 0;
+        const lineEnd = tab.content.indexOf('\n', cursor);
+        const start = request.mode === 'append' ? tab.content.length : request.mode === 'line-below' ? (lineEnd < 0 ? tab.content.length : lineEnd + 1) : cursor;
         const end = request.mode === 'replace' ? saved?.end ?? start : start;
         if (request.mode === 'replace' && start === end) throw new Error('문서에서 대체할 영역을 먼저 선택해 주세요.');
         if (request.action === 'begin') {
           streams.current.set(request.id!, { tabId: tab.id, expected: tab.content, prefix: tab.content.slice(0, start), suffix: tab.content.slice(end) });
-          setStreamingTab(tab.id); setMode('edit');
+          setStreamingTab(tab.id); setEditorOpen(true); setMode('edit');
           setStatus('AI 답변을 문서에 실시간 입력합니다. 종료 후 Ctrl+S로 저장하세요.');
           request.complete(); return;
         }
-        const text = tab.content.includes('\r\n') ? (request.content || '').replace(/\r?\n/g, '\r\n') : (request.content || '');
+        const newline = tab.content.includes('\r\n') ? '\r\n' : '\n';
+        const answer = (request.content || '').replace(/\r?\n/g, newline);
+        const text = request.mode === 'line-below'
+          ? (lineEnd < 0 && start > 0 ? newline : '') + answer + (start < tab.content.length && answer && !answer.endsWith('\n') ? newline : '')
+          : answer;
         const content = tab.content.slice(0, start) + text + tab.content.slice(end);
         validateFiles([{ name: tab.name, content }]);
         tabsRef.current = tabsRef.current.map(file => file.id === tab.id ? { ...file, content } : file);
@@ -180,10 +192,12 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
     }
   };
   const closeTab = (file: FileTab) => {
+    if (streams.current.size) { setStatus('실시간 입력을 중지한 후 탭을 닫아 주세요.'); return; }
     if (dirty(file) && !window.confirm(`${file.name}의 저장하지 않은 편집을 버릴까요?`)) return;
     setTabs(current => current.filter(tab => tab.id !== file.id));
     if (activeId === file.id) setActiveId(tabs.filter(tab => tab.id !== file.id).at(-1)?.id ?? null);
     for (const [id, target] of selectionTargets.current) if (target.tabId === file.id) selectionTargets.current.delete(id);
+    for (const [id, edit] of selectionUndo.current) if (edit.target.tabId === file.id) selectionUndo.current.delete(id);
     positions.current.delete(file.id);
   };
   const importSelection = async () => {
@@ -214,12 +228,25 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
   }, [open, visible, locked, streamingTab, tab, mode]);
   useEffect(() => {
     const replace = (event: Event) => {
-      const { selection, content, complete } = (event as CustomEvent<CodeReplacement>).detail;
+      const { selection, content, complete, agent, action, nextSelection, undoId } = (event as CustomEvent<CodeReplacement>).detail;
+      if (action === 'undo') {
+        const edit = selectionUndo.current.get(selection.id);
+        const file = edit && tabsRef.current.find(file => file.id === edit.target.tabId);
+        if (disabled || busy || streamingTab !== null) { complete('진행 중인 작업이 끝난 후 다시 시도해 주세요.'); return; }
+        if (!edit || !file || file.content !== edit.after) { complete('문서가 변경되었거나 대상이 닫혀 되돌릴 수 없습니다.'); return; }
+        tabsRef.current = tabsRef.current.map(current => current.id === file.id ? { ...current, content: edit.target.content } : current);
+        setTabs(tabsRef.current); setActiveId(file.id); setOpen(true); setEditorOpen(true); setMode('edit');
+        selectionTargets.current.delete(edit.nextId); selectionUndo.current.delete(selection.id);
+        selectionTargets.current.set(selection.id, edit.target);
+        setStatus('에이전트 수정을 되돌렸습니다. 같은 영역에 다시 수정 요청할 수 있습니다.');
+        complete(); return;
+      }
       const target = selectionTargets.current.get(selection.id);
       const file = target && tabsRef.current.find(file => file.id === target.tabId);
-      if (disabled || busy) { complete('진행 중인 작업이 끝난 후 다시 시도해 주세요.'); return; }
+      if ((disabled && !agent) || busy || streamingTab !== null) { complete('진행 중인 작업이 끝난 후 다시 시도해 주세요.'); return; }
       if (!target || !file) { complete('대체 대상이 만료되었습니다. 파일을 열고 Ctrl+L로 다시 가져와 주세요.'); return; }
       if (file.content !== target.content) { complete('가져온 뒤 원문이 변경되었습니다. Ctrl+L로 다시 가져와 수정 요청해 주세요.'); return; }
+      if (action === 'check') { complete(); return; }
       const code = file.content.includes('\r\n') ? content.replace(/\r?\n/g, '\r\n') : content;
       const replacement = file.content.slice(target.start, target.end).endsWith('\n') ? code : code.replace(/\r?\n$/, '');
       const updated = file.content.slice(0, target.start) + replacement + file.content.slice(target.end);
@@ -227,17 +254,38 @@ export default function CodeWorkspace({ disabled, visible = true }: { disabled: 
       tabsRef.current = tabsRef.current.map(current => current.id === file.id ? { ...current, content: updated } : current);
       setTabs(tabsRef.current); setActiveId(file.id); setOpen(true); setEditorOpen(true); setMode('edit');
       selectionTargets.current.delete(selection.id);
-      setStatus('응답 코드로 선택 영역을 대체했습니다. 확인 후 Ctrl+S로 저장하세요.');
+      if (agent && nextSelection) {
+        const root = undoId || target.undoRoot || selection.id;
+        const previous = selectionUndo.current.get(root);
+        if (selectionUndo.current.size >= 100 && !previous) selectionUndo.current.delete(selectionUndo.current.keys().next().value!);
+        selectionUndo.current.set(root, { target: previous?.target || target, after: updated, nextId: nextSelection.id });
+        selectionTargets.current.set(nextSelection.id, { tabId: file.id, content: updated, start: target.start, end: target.start + replacement.length, undoRoot: root });
+      }
+      setStatus('에이전트가 원래 문서의 선택 영역을 수정했습니다. 확인 후 Ctrl+S로 기존 파일에 저장하세요.');
+      requestAnimationFrame(() => {
+        const editor = editorRef.current;
+        if (!editor) return;
+        const start = updated.slice(0, target.start).replace(/\r\n/g, '\n').length;
+        editor.setSelectionRange(start, start + replacement.replace(/\r\n/g, '\n').length);
+        editor.scrollTop = Math.max(0, (updated.slice(0, target.start).split('\n').length - 3) * (parseFloat(getComputedStyle(editor).lineHeight) || 24));
+      });
       complete();
     };
     window.addEventListener(REPLACE_CODE_SELECTION, replace);
     return () => window.removeEventListener(REPLACE_CODE_SELECTION, replace);
-  }, [disabled, busy]);
+  }, [disabled, busy, streamingTab]);
   useEffect(() => {
     const onOpen = (event: Event) => {
       const request = (event as CustomEvent<OpenCodeRequest>).detail || {};
       if (request.toggle) { setOpen(current => !current); return; }
       setOpen(true); setStatus(''); setMode('code');
+      if (request.newDocument) {
+        if (streams.current.size) { setStatus('실시간 입력이 끝난 후 새 문서를 열어 주세요.'); return; }
+        let number = 1;
+        while (tabsRef.current.some(file => file.name === `문서-${number}.md`)) number++;
+        try { addTab({ name: `문서-${number}.md`, content: '' }, 'generated', undefined, true, ++nextGroup); setEditorOpen(true); setMode('edit'); }
+        catch (error) { setStatus(String(error)); }
+      }
       if (request.files) { try { const group = ++nextGroup; validateFiles(request.files).forEach(file => addTab(file, 'generated', undefined, false, group)); } catch (error) { setStatus(String(error)); } }
       if (request.projectFile && project) void run(() => readProject(request.projectFile!, project));
     };

@@ -1,10 +1,12 @@
 import GeneratedFiles from './GeneratedFiles';
+import SelectionEditResult from './SelectionEditResult';
+import { createSelectionAgent, parseSelectionEditResult, type SelectionEditResult as SelectionEdit } from '../tools/selectionAgent';
 import CodeSelectionAttachment from './CodeSelectionAttachment';
-import { IMPORT_CODE_SELECTION, beginDocumentStream, insertDocument, codeSelectionPrompt, parseCodeSelection, type CodeSelection } from '../features/chatHistory/codeSelection';
+import { IMPORT_CODE_SELECTION, beginDocumentStream, insertDocument, codeSelectionPrompt, parseCodeSelection, type CodeSelection, type DocumentInsertMode } from '../features/chatHistory/codeSelection';
 import FileDownloadButton from './FileDownloadButton';
 import ProjectWorkspace from './ProjectWorkspace';
 import { useProject } from '../features/chatHistory/projectWorkspace';
-import { PROJECT_FILE_DISCUSSION } from '../features/chatHistory/codeWorkspace';
+import { PROJECT_FILE_DISCUSSION, openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { activeSkillsPrompt } from '../features/extensions/skills';
 import { codeFiles, filesZip, saveDownload, uniqueFiles, validateFiles } from '../features/chatHistory/generatedFiles';
 import { buildFileRuntime } from '../tools/fileTools';
@@ -118,6 +120,7 @@ import {
 
 interface Message {
   codeSelection?: CodeSelection;
+  selectionEdit?: SelectionEdit;
   agentFile?: { projectId: string; name: string };
   role: 'user' | 'assistant';
   content: string;
@@ -364,6 +367,7 @@ function normalizeConversation(raw: unknown, stableId?: string): Conversation | 
       role: m.role === 'assistant' ? 'assistant' as const : 'user' as const,
       content: typeof m.content === 'string' ? m.content : '',
       codeSelection: parseCodeSelection(m.codeSelection),
+      selectionEdit: parseSelectionEditResult(m.selectionEdit),
       agentFile: m.agentFile && typeof m.agentFile === 'object' && typeof (m.agentFile as { projectId?: unknown }).projectId === 'string' && typeof (m.agentFile as { name?: unknown }).name === 'string' ? m.agentFile as { projectId: string; name: string } : undefined,
       thinking: typeof m.thinking === 'string' ? m.thinking : undefined,
       stats: m.stats as ChatCompletionStats | undefined,
@@ -1099,7 +1103,10 @@ const ChatView: React.FC<ChatViewProps> = ({
   const project = useProject();
   const [agentFile, setAgentFile] = useState<{ projectId: string; name: string }>();
   const [documentInput, setDocumentInput] = useState<'off' | 'cursor' | 'append'>('off');
+  const [documentPosition, setDocumentPosition] = useState<'cursor' | 'append'>('cursor');
   const [documentStatus, setDocumentStatus] = useState('');
+  const selectionAgents = useRef(new Map<string, ReturnType<typeof createSelectionAgent>>());
+  const [selectionFinishingIds, setSelectionFinishingIds] = useState<Set<string>>(() => new Set());
   const documentStreams = useRef(new Map<string, Awaited<ReturnType<typeof beginDocumentStream>>>());
   useEffect(() => { setAgentFile(undefined); }, [project?.id]);
   const [automaticResearchOptions, setAutomaticResearchOptions] = useState<ResearchOptions>({ academic: false, web: false });
@@ -1206,6 +1213,7 @@ const ChatView: React.FC<ChatViewProps> = ({
       if (!selection) return;
       setPendingCodeSelection(selection);
       setAgentFile(undefined);
+      setDocumentInput('off');
       requestAnimationFrame(() => inputRef.current?.focus());
     };
     window.addEventListener(IMPORT_CODE_SELECTION, receive);
@@ -2369,7 +2377,19 @@ const ChatView: React.FC<ChatViewProps> = ({
   }, [knownModelInfos, loadModelForChat, loadedModels, stopAutoSpeech, ttsPlaybackSettings.modelName, ttsPlaybackSettings.playbackMode, ttsPlaybackSettings.speakUserText]);
 
   // Streaming hook — owns token buffer, flush interval, abort controllers
-  const handleStreamDone = useCallback((convoId: string, stats: ChatCompletionStats, toolCalls?: ToolCallEntry[], warning?: string) => {
+  const handleStreamDone = useCallback(async (convoId: string, stats: ChatCompletionStats, toolCalls?: ToolCallEntry[], warning?: string) => {
+    const selectionAgent = selectionAgents.current.get(convoId);
+    selectionAgents.current.delete(convoId);
+    let selectionEdit: SelectionEdit | undefined;
+    if (selectionAgent) {
+      setSelectionFinishingIds(current => new Set(current).add(convoId));
+      try {
+        selectionEdit = await selectionAgent.finish(stats.content, warning);
+        if (activeIdRef.current === convoId && selectionEdit.status === 'applied') setPendingCodeSelection(selectionAgent.current());
+      } finally {
+        setSelectionFinishingIds(current => { const next = new Set(current); next.delete(convoId); return next; });
+      }
+    }
     const documentStream = documentStreams.current.get(convoId);
     documentStreams.current.delete(convoId);
     if (documentStream) void documentStream.update(stats.content).then(() => {
@@ -2393,16 +2413,17 @@ const ChatView: React.FC<ChatViewProps> = ({
         : generatedAudio
           ? t('Generated speech audio from your text.')
           : '';
-    const assistantContent = (stats.content.trim() ? stats.content : mediaFallback) || summarizeToolOnlyResponse(toolCalls);
+    const assistantContent = selectionEdit?.detail || (stats.content.trim() ? stats.content : mediaFallback) || summarizeToolOnlyResponse(toolCalls);
     updateConversation(convoId, c => ({
       ...c,
       messages: [...c.messages, {
         role: 'assistant',
         content: assistantContent,
+        selectionEdit,
         thinking: stats.reasoning || undefined,
         completionWarning: warning,
         toolCalls,
-        stats,
+        stats: selectionEdit ? { ...stats, content: assistantContent } : stats,
         model,
         generatedImages: generatedImages.length > 0 ? generatedImages : undefined,
         generatedImageNames: generatedImages.length > 0 ? imageArtifacts.map(a => a.name || '') : undefined,
@@ -2417,12 +2438,20 @@ const ChatView: React.FC<ChatViewProps> = ({
   }, [speakWithPinnedTts, trackGeneratedMediaUrl, updateConversation]);
 
   const handleStreamError = useCallback((convoId: string, message: string) => {
-    documentStreams.current.get(convoId)?.end();
+    const selectionAgent = selectionAgents.current.get(convoId);
+    selectionAgents.current.delete(convoId);
+    const selectionEdit = selectionAgent?.result(message);
+    if (selectionEdit?.status === 'applied' && activeIdRef.current === convoId) setPendingCodeSelection(selectionAgent!.current());
+    if (documentStreams.current.has(convoId)) {
+      documentStreams.current.get(convoId)?.end();
+      setDocumentStatus('실시간 입력 오류 · 입력된 내용은 문서에 남아 있습니다. 확인 후 저장하세요.');
+    }
     documentStreams.current.delete(convoId);
     const model = streamModelsRef.current[convoId] || null;
     delete streamModelsRef.current[convoId];
     appendAssistantMessage(convoId, {
-      content: isRouterModelInfo(model as any) ? friendlyRouterChatError(message) : friendlyChatError(message),
+      content: selectionEdit?.detail || (isRouterModelInfo(model as any) ? friendlyRouterChatError(message) : friendlyChatError(message)),
+      selectionEdit,
       model,
       isError: true,
     });
@@ -2443,7 +2472,7 @@ const ChatView: React.FC<ChatViewProps> = ({
   // Once the clip is done, Stop would only throw the finished video away.
   const videoStoppable = activeVideoStatus !== undefined
     && !['canceling', 'completed', 'downloading'].includes(activeVideoStatus);
-  const isBusy = researchBusy || isStreaming || capabilityBusy || isLiveRecording || micPreparation !== null || modelPreparation !== null;
+  const isBusy = !!(activeId && selectionFinishingIds.has(activeId)) || researchBusy || isStreaming || capabilityBusy || isLiveRecording || micPreparation !== null || modelPreparation !== null;
 
   useEffect(() => {
     if (isBusy) setThinkingMenuOpen(false);
@@ -2468,12 +2497,13 @@ const ChatView: React.FC<ChatViewProps> = ({
   const streamingToolStatus = currentStream?.toolStatus || '';
   const streamingToolCalls = currentStream?.toolCalls || [];
   useEffect(() => {
-    if (!activeId || !streamingContent) return;
-    const session = documentStreams.current.get(activeId);
-    if (session) void session.update(streamingContent).catch(error => {
-      session.end(); documentStreams.current.delete(activeId); setDocumentStatus(String(error));
-    });
-  }, [activeId, streamingContent]);
+    for (const [convoId, session] of documentStreams.current) {
+      const content = streaming.activeStreams[convoId]?.content;
+      if (content) void session.update(content).catch(error => {
+        session.end(); documentStreams.current.delete(convoId); setDocumentStatus(String(error));
+      });
+    }
+  }, [streaming.activeStreams]);
   useEffect(() => () => { documentStreams.current.forEach(session => session.end()); documentStreams.current.clear(); }, []);
   const currentLiveStats = activeId ? streaming.getLiveStats(activeId) : undefined;
 
@@ -2970,17 +3000,24 @@ const ChatView: React.FC<ChatViewProps> = ({
     }
     const model = streamModelsRef.current[activeId] || currentModelSnapshot;
     const partial = streaming.stop(activeId);
+    const selectionAgent = selectionAgents.current.get(activeId);
+    selectionAgents.current.delete(activeId);
+    const selectionEdit = selectionAgent?.result('작업이 중지되었습니다.');
+    if (selectionEdit?.status === 'applied') setPendingCodeSelection(selectionAgent!.current());
     const documentStream = documentStreams.current.get(activeId);
     documentStreams.current.delete(activeId);
-    if (documentStream) void documentStream.update(partial?.content || '').then(() => documentStream.end()).catch(error => { documentStream.end(); setDocumentStatus(String(error)); });
+    if (documentStream) void documentStream.update(partial?.content || '').then(() => {
+      documentStream.end(); setDocumentStatus('실시간 입력 중지 · 지금까지 입력한 내용은 문서에 남아 있습니다.');
+    }).catch(error => { documentStream.end(); setDocumentStatus(String(error)); });
     delete streamModelsRef.current[activeId];
-    if (partial) {
+    if (partial || selectionEdit) {
       updateConversation(activeId, c => ({
         ...c,
         messages: [...c.messages, {
           role: 'assistant' as const,
-          content: partial.content,
-          thinking: partial.thinking,
+          content: selectionEdit?.detail || partial?.content || '',
+          selectionEdit,
+          thinking: partial?.thinking,
           model,
         }],
         updatedAt: Date.now(),
@@ -3697,11 +3734,13 @@ ${finalText}`
       appendAssistantMessage(convoId, { content: '지정한 파일의 프로젝트가 연결되어 있지 않습니다. 프로젝트를 연결하고 파일을 다시 지정하세요.', model: modelSnapshot, isError: true });
       return;
     }
+    const selectionAgent = userMessage.codeSelection ? createSelectionAgent(userMessage.codeSelection) : null;
+    if (selectionAgent) await selectionAgent.verify();
     const activeToolRuntimes = [userMessage.agentFile ? null : omniRuntime, userMessage.agentFile ? null : selectedMcpRuntime, allowTools ? buildFileRuntime(conversationMarkdown({ title: 'Conversation', updatedAt: Date.now(), messages: [...priorMessages, userMessage] }), project, userMessage.agentFile?.name) : null].filter(
       (runtime): runtime is ChatToolRuntime => !!runtime && runtime.tools.length > 0,
     );
-    let toolRuntime: ChatToolRuntime | null = activeToolRuntimes[0] || null;
-    if (activeToolRuntimes.length > 1) {
+    let toolRuntime: ChatToolRuntime | null = selectionAgent?.runtime || activeToolRuntimes[0] || null;
+    if (!selectionAgent && activeToolRuntimes.length > 1) {
       const { composeMcpRuntimes } = await import(
         /* webpackChunkName: "mcp-runtime" */ '../tools/mcpRuntime'
       );
@@ -3783,7 +3822,8 @@ ${index}`;
     }
 
     streamModelsRef.current[convoId] = modelSnapshot;
-    if (documentInput !== 'off') {
+    if (selectionAgent) selectionAgents.current.set(convoId, selectionAgent);
+    if (!selectionAgent && documentInput !== 'off') {
       try { documentStreams.current.set(convoId, await beginDocumentStream(documentInput)); setDocumentStatus('답변을 문서에 실시간 입력합니다.'); }
       catch (error) { setDocumentStatus(String(error)); }
     }
@@ -4839,7 +4879,7 @@ ${index}`;
                   onResendUser={msg.role === 'user' && i > lastVideoJobIndex ? () => void handleResendQuestion(i) : undefined}
                   onDeleteUser={msg.role === 'user' && i > lastVideoJobIndex ? () => handleDeleteQuestion(i) : undefined}
                   actionsDisabled={isBusy}
-                  onContinue={i === messages.length - 1 && msg.role === 'assistant' && !msg.isError && msg.content.trim()
+                  onContinue={!msg.selectionEdit && !msg.codeSelection && !messages.slice(0, i).reverse().find(message => message.role === 'user')?.codeSelection && i === messages.length - 1 && msg.role === 'assistant' && !msg.isError && msg.content.trim()
                     && !msg.generatedImages?.length && !msg.audioUrl && !msg.videoUrl && !msg.model3dUrl && modeSupportsChatCompletions
                     && continuationModelMatches && connectionStatus === 'connected' ? () => void continueResponse(false, true) : undefined}
                   onResumeVideo={msg.videoJob && msg.model && activeId && !isBusy
@@ -4871,7 +4911,7 @@ ${index}`;
                       </details>
                     )}
                     {streamingToolCalls.length > 0 && <ToolCallsDisplay calls={streamingToolCalls} onOptionSelect={handleOptionSelect} />}
-                    {streamingContent ? (
+                    {selectionAgents.current.has(activeId!) ? <div role="status">원문 수정 에이전트가 선택 영역을 수정하고 있습니다…</div> : streamingContent ? (
                       <MarkdownMessage content={streamingContent} onOptionSelect={handleOptionSelect} />
                     ) : !streamingThinking ? (
                       <div className="message__content">
@@ -5924,7 +5964,7 @@ ${index}`;
           <textarea
             ref={inputRef}
             className="composer__input"
-            placeholder={composerPlaceholder}
+            placeholder={pendingCodeSelection ? `${pendingCodeSelection.name}의 선택 영역에 적용할 수정 요청…` : composerPlaceholder}
             value={inputValue}
             onChange={e => setInputValue(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -6018,7 +6058,7 @@ ${index}`;
               className="composer__send"
               onClick={() => handleSend()}
               disabled={!canSubmit}
-              aria-label={t('Send')}
+              aria-label={pendingCodeSelection ? '선택 영역 수정 실행' : t('Send')}
             ><Icon name="send" size={16} /></button>
           )}
         </div>
@@ -6036,7 +6076,23 @@ ${index}`;
           </label>
         </div>} />}
         {modeSupportsChatCompletions && <ProjectWorkspace disabled={isBusy} />}
-        {modeSupportsChatCompletions && <div className="composer__writing-style composer__document-input"><label>실시간 입력 <select aria-label="문서 실시간 입력" value={documentInput} disabled={isBusy} onChange={event => { setDocumentInput(event.target.value as 'off' | 'cursor' | 'append'); if (event.target.value !== 'off') setAgentFile(undefined); }}><option value="off">사용 안 함</option><option value="cursor">← 커서 위치</option><option value="append">| 가장 아래 부분 입력</option></select></label><small>열린 문서에 다음 답변을 생성하며 입력합니다. 확인 후 저장하세요.</small>{documentStatus && <span role="status">{documentStatus}</span>}</div>}
+        {modeSupportsChatCompletions && <div className="composer__writing-style composer__document-input">
+          <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace()}>문서 열기</button>
+          <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ newDocument: true })}>새 문서</button>
+          <button type="button" className="btn btn--ghost composer__document-toggle" aria-pressed={documentInput !== 'off'} disabled={isBusy} onClick={() => {
+            const enabled = documentInput === 'off';
+            setDocumentInput(enabled ? documentPosition : 'off');
+            setDocumentStatus(enabled ? '문서에서 입력 위치를 정하고 채팅 요청을 보내세요.' : '문서 실시간 입력을 껐습니다.');
+            if (enabled) { setAgentFile(undefined); setPendingCodeSelection(undefined); }
+          }}>문서 실시간 입력 {documentInput === 'off' ? '켜기' : '켜짐'}</button>
+          <label>입력 위치 <select aria-label="문서 실시간 입력 위치" value={documentPosition} disabled={isBusy} onChange={event => {
+            const position = event.target.value === 'append' ? 'append' : 'cursor';
+            setDocumentPosition(position);
+            if (documentInput !== 'off') setDocumentInput(position);
+          }}><option value="cursor">← 커서 위치</option><option value="append">문서 맨 아래</option></select></label>
+          <small>Explorer에서 연 문서에 답변만 실시간으로 입력합니다. 생성 중지는 채팅의 중지 버튼, 저장은 Ctrl+S.</small>
+          {documentStatus && <span role="status">{documentStatus}</span>}
+        </div>}
         <div className="composer__hint">{composerHint}</div>
         {toolsUnavailable && (
           <div className="composer__hint" role="status">
@@ -6423,7 +6479,7 @@ const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; ma
   const [markdownSaveStatus, setMarkdownSaveStatus] = useState('');
   const [markdownSaving, setMarkdownSaving] = useState(false);
   const [documentInsertStatus, setDocumentInsertStatus] = useState('');
-  const insertAnswer = async (mode: 'cursor' | 'replace') => {
+  const insertAnswer = async (mode: DocumentInsertMode) => {
     try { await insertDocument(message.content, mode); setDocumentInsertStatus('문서에 답변을 넣었습니다. 편집기에서 확인 후 저장하세요.'); }
     catch (error) { setDocumentInsertStatus(String(error)); }
   };
@@ -6524,14 +6580,14 @@ const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; ma
           </details>
         )}
         {message.toolCalls && <ToolCallsDisplay calls={message.toolCalls} onOptionSelect={onOptionSelect} />}
-        {message.content && <MarkdownMessage content={message.content} onOptionSelect={onOptionSelect} />}
-        {message.content && !message.isError && <div className="message__actions" aria-label="답변 문서 넣기"><span>문서 넣기</span><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('cursor')}>← 커서 위치</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('replace')}>선택 영역 대체</button>{documentInsertStatus && <span role="status">{documentInsertStatus}</span>}</div>}
-        <GeneratedFiles codeTarget={codeTarget} disabled={actionsDisabled} files={uniqueFiles([
+        {message.selectionEdit ? <SelectionEditResult result={message.selectionEdit} disabled={actionsDisabled} /> : message.content && <MarkdownMessage content={message.content} onOptionSelect={onOptionSelect} />}
+        {!codeTarget && !message.selectionEdit && message.content && !message.isError && <div className="message__actions" aria-label="답변 문서 넣기"><span>문서 넣기</span><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('cursor')}>← 커서 위치</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('replace')}>선택 영역 대체</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('line-below')}>한 줄 아래</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('append')}>문서 맨 아래</button>{documentInsertStatus && <span role="status">{documentInsertStatus}</span>}</div>}
+        {!codeTarget && !message.selectionEdit && <GeneratedFiles codeTarget={codeTarget} disabled={actionsDisabled} files={uniqueFiles([
           ...codeFiles(message.content || ''),
           ...(message.toolCalls || []).filter(call => call.status === 'done').flatMap(call => {
             try { return call.generatedFiles ? validateFiles(call.generatedFiles) : []; } catch { return []; }
           }),
-        ])} />
+        ])} />}
         {onContinue && <button type="button" className="message__action" disabled={actionsDisabled} onClick={onContinue}>이어쓰기</button>}
         {message.markdownExport && markdownContent !== undefined && <div className="message__markdown-file generated-files">
           <FileDownloadButton filename={message.markdownExport.filename} label={`${message.markdownExport.filename} 저장`} disabled={markdownSaving} onClick={async () => {

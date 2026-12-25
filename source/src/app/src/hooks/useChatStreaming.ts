@@ -42,6 +42,7 @@ export interface ChatToolRuntime {
   tools: Record<string, unknown>[];
   execute: (call: ToolCall, signal?: AbortSignal) => Promise<ToolExecutionPayload>;
   systemPrompt?: string;
+  textOnlyFallback?: boolean;
   acceptsImageReferences?: boolean;
   resolveImageAttachment?: (imageId: string) => Promise<string>;
 }
@@ -207,7 +208,7 @@ export function useChatStreaming(
     let fullMessages = [...messages];
     // When a small context is exhausted by tool schemas, retry with exactly
     // the original conversation and attachments, omitting the tool-only prompt.
-    const withoutToolPrompt = runtime?.systemPrompt
+    const withoutToolPrompt = !runtime?.textOnlyFallback && runtime?.systemPrompt
       && messages[0]?.role === 'system'
       && messages[0].content === runtime.systemPrompt
       ? messages.slice(1) : messages;
@@ -225,7 +226,7 @@ export function useChatStreaming(
       return new Promise<void>((resolve, reject) => {
         let partialContent = '';
         let partialReasoning = '';
-        const withoutToolSystemPrompt = toolsDisabled && runtime?.systemPrompt
+        const withoutToolSystemPrompt = toolsDisabled && !runtime?.textOnlyFallback && runtime?.systemPrompt
           && fullMessages[0]?.role === 'system' && fullMessages[0].content === runtime.systemPrompt
           ? fullMessages.slice(1) : fullMessages;
         const requestMessages = withWritingStyle(retriedWithoutTools ? withoutToolPrompt : withoutToolSystemPrompt, writingStyle);
@@ -481,6 +482,12 @@ Some tool calls were skipped after repeated identical failures. Other tools rema
           onError: (err) => {
             if (!ownsConversation()) { resolve(); return; }
             if (err.name === 'AbortError') { cleanupIfOwned(); resolve(); return; }
+            if (runtime?.textOnlyFallback && !retriedWithoutTools && !allToolCalls.length && !partialContent && !partialReasoning
+              && /(?:tool|function).*(?:unsupported|not supported|does not support|not support)|(?:unsupported|not supported|does not support).*(?:tool|function)/i.test(err.message)) {
+              retriedWithoutTools = true;
+              void runCompletion().then(resolve, reject);
+              return;
+            }
             dropTokenBufferIfOwned();
             if (partialContent || partialReasoning) {
               onDone(convoId, {

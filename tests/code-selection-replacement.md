@@ -1,24 +1,24 @@
-# Ctrl+L 코드 선택과 응답 대체 검증
+# Ctrl+L 원문 수정 에이전트 검증
 
-- 코드 보기와 편집에서 선택한 범위를 Ctrl+L로 가져오고 채팅 입력창에 포커스를 옮긴다.
-- 선택하지 않으면 열린 파일 전체를 가져온다. 12,000자를 넘으면 더 작은 범위를 선택하도록 안내한다.
-- 원문은 gzip 첨부로 저장한다. 내려받은 파일을 풀면 선택한 원문과 일치한다.
-- 모델 요청에는 현재 선택 원문만 전달한다. gzip/base64와 선택 밖 코드는 요청에 포함하지 않는다.
-- 응답 코드의 선택 영역 대체 버튼으로 미리보기, 취소, 적용을 지원한다.
-- 가져온 이후 초안이 바뀌면 대체를 거부한다. 적용 후에는 Ctrl+S로 저장한다.
-- 줄의 일부만 선택했을 때 코드 블록의 마지막 개행 때문에 나머지 줄이 갈라지지 않는다.
-- 저장된 대화에서 압축 첨부가 복원된다. 앱 재시작이나 탭 닫기 후에는 기존 대체 연결을 재사용할 수 없다.
-- 한글 IME의 `KeyL`과 채팅 입력창으로 이동한 뒤의 Ctrl+L도 마지막 선택 영역을 가져온다.
-- 답변의 문서 넣기는 기억한 커서 위치에 삽입하거나 현재 선택 영역을 대체한다. 선택이 없으면 영역 대체를 거부한다.
-- 실시간 입력은 커서/문서 끝에서 누적 응답을 중복 없이 갱신하고 나머지 문서를 보존한다. 종료된 입력 세션의 늦은 갱신은 거부한다.
-- 채팅 하단 실시간 입력으로 모의 답변을 생성하면 편집기와 최종 답변이 일치한다.
+Ctrl+L로 가져온 선택 영역을 에이전트가 같은 원본 편집 탭에 직접 수정한다. 새 파일·ZIP 또는 답변의 코드 블록 일부를 원문 대신 생성하지 않는다. Ctrl+S는 기존 파일 저장이며 에이전트 응답은 적용 사실과 되돌리기를 제공한다.
 
-자동 검증: `node source/src/app/scripts/code-selection-smoke.cjs`
+검증 항목:
 
-테스트는 격리된 Chrome 프로필과 모의 모델 응답을 사용하며 사용자 파일을 수정하지 않는다. 증거 화면은 Git에서 제외된 `.test-work/code-selection/`에 저장한다.
+- gzip 복원과 선택 범위만 모델에 전달하는 동작
+- 실제 `replace_selected_text` 도구 호출과 성공 결과를 사용하는 후속 모델 요청
+- Markdown 제목·본문·내부 코드 펜스 전체 보존, 선택 밖 원문 보존
+- 생성 파일과 다운로드 버튼 미표시, 파일 탭 추가 없음
+- 요청 후 다른 탭을 선택해도 Ctrl+L로 지정한 원래 탭만 수정
+- 수정된 영역을 이어서 수정, 요청별 되돌리기, 취소된 응답 미적용
+- 도구 미지원 시 수정 지시를 보존한 텍스트 요청과 엄격한 구조화 결과 적용
+- 일반 설명·임의 코드 블록·변경된 원문에 대한 적용 거부
+- 한 줄 일부 대체, CRLF 위치와 줄바꿈 보존, 12,000자 제한
+- 적용 결과 저장·복원과 앱 재시작 후 만료된 되돌리기 거부
 
-Windows 실행 파일 검증: PowerShell에서 `$env:LEMONADE_SELECTION_NATIVE='1'; node source/src/app/scripts/code-selection-smoke.cjs`.
+브라우저 검증: `node source/src/app/scripts/code-selection-smoke.cjs`
 
-파일 지정 에이전트 검증: `node source/src/app/scripts/generated-files-native-smoke.cjs`. 격리된 WebView2 프로필·모의 파일 호스트·모의 모델로 파일 지정 전 저장, 대상 도구 제한, 실제 구조화된 읽기 → 부분 수정 → 저장 → 최종 응답 및 편집기 갱신을 확인한다. `node source/src/app/tests/generated-files.runtime.cjs`는 지정 외 파일 거부, 읽기 전 수정 거부, 원문 충돌과 연속 수정의 원문 추적도 검증한다. 실제 모델의 도구 호출 능력은 이 모의 테스트의 검증 범위에 포함되지 않는다.
+네이티브 검증: 앱을 종료한 후 `$env:LEMONADE_SELECTION_NATIVE="1"; node source/src/app/scripts/code-selection-smoke.cjs`
 
-네이티브 WebView2 검증: 앱이 종료된 상태에서 `$env:LEMONADE_SELECTION_NATIVE="1"; node source/src/app/scripts/code-selection-smoke.cjs`를 실행한다. 테스트는 격리된 WebView2 프로필과 모의 모델 응답을 사용하고 OS 저장 대화상자는 자동 조작하지 않는다.
+테스트는 격리된 프로필과 모의 모델을 사용한다. 실제 사용자 파일이나 OS 저장 대화상자를 자동 조작하지 않는다. 증거 화면은 Git에서 제외된 `.test-work/code-selection/`에 저장한다.
+
+실제 로드된 모델로 검증하려면 `$env:LEMONADE_SELECTION_REAL_MODEL="Qwen3.5-4B-GGUF"; node source/src/app/scripts/code-selection-smoke.cjs`를 사용한다. 이 모드는 서버의 로드된 모델을 유지하고 격리된 테스트 문서에서 실제 모델의 원문 수정 도구 호출과 선택 밖 보존을 확인한다.
