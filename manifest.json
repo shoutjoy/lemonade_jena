@@ -5,6 +5,7 @@
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
   "appFeatures": [
     "cloud-ai-role-settings",
+    "cloud-provider-model-discovery",
     "cloud-chat-context-budget",
     "cloud-coding-agent",
     "visible-plan-mode",
@@ -74,7 +75,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "B4038AAE13EE64E827780CB28730DA118960BA4E5FBF094690FE5F17CB1D8762"
+      "sha256": "CAC095F9C9E71EA23BF7FBB44B8C05E5802A0ED159C4291871F37FDBE48E99C1"
     },
     {
       "path": "bin\\lemonade-app.cmd",
