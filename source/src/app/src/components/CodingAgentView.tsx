@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelInfo, AgentStats } from '../api';
-import { captureCloudConfig, CLOUD_SETTINGS_EVENT, type CloudSnapshot } from '../features/cloudAI/cloudAI';
+import { captureCloudConfig, CLOUD_SETTINGS_EVENT, CLOUD_PROVIDERS, loadCloudSettings, saveCloudSettings, listCloudModels, type CloudSnapshot } from '../features/cloudAI/cloudAI';
 import { capabilityFromModelInfo } from '../modelCapabilities';
 import { probeAgentModel, runCodingAgent, type AgentEvent, type AgentMode } from '../features/agent/codingAgent';
 import { activeProjectFile, listProjectFiles, PROJECT_FILES_CHANGED, useProject, type Project } from '../features/chatHistory/projectWorkspace';
@@ -52,7 +52,37 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     window.addEventListener(CLOUD_SETTINGS_EVENT, refresh);
     return () => window.removeEventListener(CLOUD_SETTINGS_EVENT, refresh);
   }, []);
-  const cloud = captureCloudConfig(mode === 'edit' ? 'agent' : 'plan');
+  const role = mode === 'edit' ? 'agent' : 'plan';
+  const cloudSettings = loadCloudSettings();
+  const cloud = captureCloudConfig(role);
+  const provider = cloud?.profile.provider || 'local';
+  const [cloudModels, setCloudModels] = useState<string[]>([]);
+  const [modelNotice, setModelNotice] = useState('');
+  useEffect(() => {
+    setCloudModels([]);
+    setModelNotice('');
+    if (!cloud) return;
+    const controller = new AbortController();
+    setModelNotice('모델 목록 불러오는 중…');
+    void listCloudModels(cloud, controller.signal).then(models => {
+      if (!controller.signal.aborted) { setCloudModels(models); setModelNotice(models.length ? '' : '공급자가 반환한 모델이 없습니다. 저장된 모델을 사용합니다.'); }
+    }).catch(error => {
+      if (!controller.signal.aborted) setModelNotice(`${String(error)} · 저장된 모델은 계속 선택할 수 있습니다.`);
+    });
+    return () => controller.abort();
+  }, [cloud?.profile.id, cloud?.profile.baseUrl, cloud?.apiKey]);
+  const selectConnection = (id: string) => {
+    const settings = loadCloudSettings();
+    saveCloudSettings({ ...settings, roles: { ...settings.roles, [role]: id } });
+    setProbe('공급자 또는 모델이 변경되었습니다. 다시 검사해 주세요.');
+  };
+  const selectModel = (value: string) => {
+    if (cloud) {
+      const settings = loadCloudSettings();
+      saveCloudSettings({ ...settings, profiles: settings.profiles.map(profile => profile.id === cloud.profile.id ? { ...profile, model: value } : profile) });
+    } else setModel(value);
+    setProbe('모델이 변경되었습니다. 다시 검사해 주세요.');
+  };
   const effectiveModel = cloud?.profile.model || model;
   const [allowCommands, setAllowCommands] = useState(true);
   const [notice, setNotice] = useState('');
@@ -241,6 +271,28 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     void saveDownload('coding-agent-log.md', new TextEncoder().encode(text)).then(setNotice).catch(error => setNotice(String(error)));
   };
 
+  const modelPicker = (prefix: string) => <>
+    <label htmlFor={`${prefix}-provider`}>AI 공급자</label>
+    <select id={`${prefix}-provider`} value={provider} disabled={busy} onChange={event => selectConnection(event.target.value === 'local' ? 'local' : cloudSettings.profiles.find(profile => profile.provider === event.target.value)!.id)}>
+      <option value="local">로컬 · Lemonade</option>
+      {CLOUD_PROVIDERS.map(item => <option key={item.id} value={item.id} disabled={!cloudSettings.profiles.some(profile => profile.provider === item.id)}>{item.name}{cloudSettings.profiles.some(profile => profile.provider === item.id) ? '' : ' · 연결 설정 필요'}</option>)}
+    </select>
+    {cloud && <>
+      <label htmlFor={`${prefix}-connection`}>공급자 연결</label>
+      <select id={`${prefix}-connection`} value={cloud.profile.id} disabled={busy} onChange={event => selectConnection(event.target.value)}>
+        {cloudSettings.profiles.filter(profile => profile.provider === provider).map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+      </select>
+    </>}
+    <label htmlFor={prefix}>작업 모델</label>
+    <select id={prefix} value={effectiveModel} disabled={busy} onChange={event => selectModel(event.target.value)}>
+      {!cloud && <option value="">다운로드한 대화 모델 선택</option>}
+      {(cloud ? [...new Set([effectiveModel, ...cloudModels])] : choices).map(name => <option value={name} key={name}>{name}</option>)}
+    </select>
+    <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => window.dispatchEvent(new Event('open-cloud-ai-settings'))}>공급자 연결 설정</button>
+    <small>Cloud AI setting에서 공급자 연결과 API 키를 설정하세요. Agent와 Plan의 선택은 각각 저장되며 코드 분석은 Plan 설정을 사용합니다.</small>
+    {cloud && modelNotice && <small role="status">{modelNotice}</small>}
+  </>;
+
   return <section className="coding-agent" aria-labelledby="coding-agent-title">
     <div className="coding-agent__scroll">
     <header className="coding-agent__header">
@@ -285,11 +337,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <small>{mode !== 'edit' ? '읽기 전용: 파일 수정과 명령 실행 도구를 제공하지 않습니다.' : targetFile || selection ? '지정 범위 밖의 파일 수정과 셸 명령은 허용하지 않습니다.' : '파일을 지정하거나 Ctrl+L로 원문 영역을 가져와 작업 범위를 좁힐 수 있습니다.'}</small>
     </section>
     <div className="coding-agent__model">
-      <label htmlFor="coding-agent-settings-model">작업 모델</label>
-      <select id="coding-agent-settings-model" value={model} disabled={busy || Boolean(cloud)} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
-        <option value="">다운로드한 대화 모델 선택</option>
-        {choices.map(name => <option value={name} key={name}>{name}</option>)}
-      </select>
+      {modelPicker('coding-agent-settings-model')}
 
       <button className="btn btn--ghost" type="button" disabled={!native || busy || !effectiveModel} onClick={() => void start(true)}>모델 도구 호출 검사</button>
       <p role="status">{probe}</p>
@@ -338,11 +386,8 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <button type="button" className="btn btn--ghost" aria-expanded={taskOpen} aria-controls="coding-agent-task-panel" onClick={() => setTaskOpen(open => !open)}><span aria-hidden="true">{taskOpen ? '▾' : '▸'}</span> 작업 지시</button>
       </div>
       <div id="coding-agent-model-panel" className="coding-agent__model-fold" hidden={!modelOpen}>
-      <div className="coding-agent__model coding-agent__model--composer">      <label htmlFor="coding-agent-model">작업 모델</label>
-      <select id="coding-agent-model" value={model} disabled={busy || Boolean(cloud)} onChange={event => { setModel(event.target.value); setProbe('모델이 변경되었습니다. 다시 검사해 주세요.'); }}>
-        <option value="">다운로드한 대화 모델 선택</option>
-        {choices.map(name => <option value={name} key={name}>{name}</option>)}
-      </select>
+      <div className="coding-agent__model coding-agent__model--composer">
+      {modelPicker('coding-agent-model')}
       </div>
       </div>
     <form onSubmit={event => { event.preventDefault(); void start(false); }}>

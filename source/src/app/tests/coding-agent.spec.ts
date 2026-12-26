@@ -2,6 +2,39 @@ import { expect, test, type Page } from '@playwright/test';
 
 const model = 'Qwen3.5-4B-GGUF';
 
+test('Agent, Plan and code analysis select providers and their models', async ({ page }) => {
+  await mockModel(page);
+  await page.addInitScript(() => {
+    const profile = { id: 'custom-test', name: '테스트 연결', provider: 'custom', baseUrl: 'http://localhost:9876/v1', model: 'cloud-saved', contextTokens: 32768, maxOutputTokens: 4096, temperature: 0.2, timeoutSeconds: 30 };
+    localStorage.setItem('jena_cloud_ai_settings_v1', JSON.stringify({ profiles: [profile], roles: { chat: 'local', plan: 'local', agent: 'local' } }));
+  });
+  await page.route('http://localhost:9876/v1/models', route => route.fulfill({ json: { data: [{ id: 'cloud-new' }] } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.locator('button[aria-controls="coding-agent-model-panel"]').click();
+  const provider = page.locator('#coding-agent-model-provider');
+  const models = page.locator('#coding-agent-model');
+  await expect(provider).toHaveValue('local');
+  await provider.selectOption('custom');
+  await expect(models).toHaveValue('cloud-saved');
+  await expect(models.locator('option[value="cloud-new"]')).toHaveCount(1);
+  await models.selectOption('cloud-new');
+  await expect(page.locator('.coding-agent__connection')).toContainText('cloud-new');
+  await page.getByRole('button', { name: 'Plan · 계획', exact: true }).click();
+  await expect(provider).toHaveValue('local');
+  await provider.selectOption('custom');
+  await page.getByRole('button', { name: '코드 분석', exact: true }).click();
+  await expect(provider).toHaveValue('custom');
+  await expect(models).toHaveValue('cloud-new');
+  await provider.selectOption('local');
+  await expect(models).toHaveValue(model);
+  await page.getByRole('button', { name: 'Agent · 구현', exact: true }).click();
+  await expect(provider).toHaveValue('custom');
+  const settings = await page.evaluate(() => JSON.parse(localStorage.getItem('jena_cloud_ai_settings_v1')!));
+  expect(settings.roles).toEqual({ chat: 'local', plan: 'local', agent: 'custom-test' });
+  expect(settings.profiles[0].model).toBe('cloud-new');
+});
+
 async function mockModel(page: Page) {
   await page.route(/\/api\/v1\/health(?:\?.*)?$/, route => route.fulfill({ json: {
     status: 'ok', version: 'test', model_loaded: model,

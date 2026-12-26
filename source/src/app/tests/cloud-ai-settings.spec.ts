@@ -22,7 +22,7 @@ async function addGroq(page: Page) {
   const id = await dialog.getByRole('combobox', { name: '편집할 연결', exact: true }).inputValue();
   for (const label of ['Chat · 컨텍스트 읽기·분석', 'Plan · 코드 분석·계획', 'Agent · 코딩·실행']) await dialog.getByRole('combobox', { name: label, exact: true }).selectOption(id);
   await dialog.getByRole('button', { name: '설정 저장·적용', exact: true }).click();
-  await expect(dialog.getByRole('status')).toContainText('설정을 저장했습니다');
+  await expect(dialog.getByRole('status').filter({ hasText: '설정을 저장했습니다' })).toBeVisible();
   return dialog;
 }
 

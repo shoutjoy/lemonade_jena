@@ -13,7 +13,7 @@ export const CLOUD_SETTINGS_EVENT = 'jena-cloud-ai-settings';
 const STORAGE_KEY = 'jena_cloud_ai_settings_v1';
 const keys = new Map<string, string>();
 export const CLOUD_PROVIDERS: { id: CloudProvider; name: string; baseUrl: string; model: string; contextTokens: number; maxOutputTokens: number }[] = [
-  { id: 'aistudio', name: 'AI Studio (Gemini)', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', contextTokens: 1048576, maxOutputTokens: 8192 },
+  { id: 'aistudio', name: 'AI Studio (Gemini)', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash-lite', contextTokens: 1048576, maxOutputTokens: 8192 },
   { id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', contextTokens: 32768, maxOutputTokens: 4096 },
   { id: 'exaone', name: 'LG EXAONE', baseUrl: 'https://api.exaone.ai/v1', model: 'k-exaone_v2.5', contextTokens: 524288, maxOutputTokens: 8192 },
   { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1', contextTokens: 32768, maxOutputTokens: 8192 },
@@ -107,6 +107,19 @@ export async function requestCloudCompletion(
   };
   const url = `${profile.baseUrl}/chat/completions`;
   const started = performance.now();
+  const data = await requestCloudJson(snapshot, url, body, signal);
+  const choice = data.choices?.[0];
+  if (!choice?.message || choice.message.role !== 'assistant') throw new Error(`${profile.name}: 올바른 assistant 응답을 받지 못했습니다.`);
+  if (!['stop', 'tool_calls'].includes(choice.finish_reason) && !(allowIncomplete && !choice.message.tool_calls?.length && choice.finish_reason === 'length')) throw new Error(`${profile.name}: 응답이 완료되지 않았습니다 (${choice.finish_reason || 'unknown'}). 출력 한도를 늘리거나 입력을 줄이세요.`);
+  if (!choice.message.tool_calls?.length && (typeof choice.message.content !== 'string' || !choice.message.content.trim())) throw new Error(`${profile.name}: 최종 답변이 비어 있습니다. 추론용 출력 한도를 늘리거나 모델 설정을 확인하세요.`);
+  const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+  const output = count(data.usage?.completion_tokens);
+  onStats?.({ promptTokens: count(data.usage?.prompt_tokens), outputTokens: output, tokensPerSecond: output === null ? null : output / Math.max(0.001, (performance.now() - started) / 1000), speedSource: 'request' });
+  return { message: choice.message, finishReason: choice.finish_reason };
+}
+
+async function requestCloudJson(snapshot: CloudSnapshot, url: string, body: Record<string, unknown> | null, signal: AbortSignal, after?: string): Promise<Record<string, any>> {
+  if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
   let data: Record<string, any>;
   const isDesktop = typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
   if (isDesktop) {
@@ -116,27 +129,39 @@ export async function requestCloudCompletion(
     signal.addEventListener('abort', cancel, { once: true });
     try {
       if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
-      data = await invoke<Record<string, any>>('cloud_ai_request', { request: { id, url, apiKey: snapshot.apiKey, body, timeoutSeconds: profile.timeoutSeconds } });
+      data = await invoke<Record<string, any>>('cloud_ai_request', { request: { id, url, apiKey: snapshot.apiKey, body, after, timeoutSeconds: snapshot.profile.timeoutSeconds } });
     } finally { signal.removeEventListener('abort', cancel); }
   } else {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
-    const timer = setTimeout(cancel, profile.timeoutSeconds * 1000);
+    const timer = setTimeout(cancel, snapshot.profile.timeoutSeconds * 1000);
     try {
       if (signal.aborted) controller.abort();
-      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(snapshot.apiKey ? { Authorization: `Bearer ${snapshot.apiKey}` } : {}) }, body: JSON.stringify(body), signal: controller.signal, redirect: 'error' });
+      const response = await fetch(after ? `${url}?after=${encodeURIComponent(after)}` : url, { method: body === null ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', ...(snapshot.apiKey ? { Authorization: `Bearer ${snapshot.apiKey}` } : {}) }, body: body === null ? undefined : JSON.stringify(body), signal: controller.signal, redirect: 'error' });
       data = await response.json();
-      if (!response.ok) throw new Error(`${profile.name}: HTTP ${response.status}${data?.error?.message ? ` · ${String(data.error.message).split(snapshot.apiKey || '\u0000').join('[redacted]')}` : ''}`);
+      if (!response.ok) throw new Error(`${snapshot.profile.name}: HTTP ${response.status}${data?.error?.message ? ` · ${String(data.error.message).split(snapshot.apiKey || '\u0000').join('[redacted]')}` : ''}`);
     } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
   }
   if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
-  const choice = data.choices?.[0];
-  if (!choice?.message || choice.message.role !== 'assistant') throw new Error(`${profile.name}: 올바른 assistant 응답을 받지 못했습니다.`);
-  if (!['stop', 'tool_calls'].includes(choice.finish_reason) && !(allowIncomplete && !choice.message.tool_calls?.length && choice.finish_reason === 'length')) throw new Error(`${profile.name}: 응답이 완료되지 않았습니다 (${choice.finish_reason || 'unknown'}). 출력 한도를 늘리거나 입력을 줄이세요.`);
-  if (!choice.message.tool_calls?.length && (typeof choice.message.content !== 'string' || !choice.message.content.trim())) throw new Error(`${profile.name}: 최종 답변이 비어 있습니다. 추론용 출력 한도를 늘리거나 모델 설정을 확인하세요.`);
-  const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
-  const output = count(data.usage?.completion_tokens);
-  onStats?.({ promptTokens: count(data.usage?.prompt_tokens), outputTokens: output, tokensPerSecond: output === null ? null : output / Math.max(0.001, (performance.now() - started) / 1000), speedSource: 'request' });
-  return { message: choice.message, finishReason: choice.finish_reason };
+  return data;
+}
+
+export async function listCloudModels(snapshot: CloudSnapshot, signal: AbortSignal): Promise<string[]> {
+  const profile = validateCloudSettings({ profiles: [{ ...snapshot.profile, model: snapshot.profile.model || '_' }], roles: { chat: snapshot.profile.id, plan: 'local', agent: 'local' } }).profiles[0];
+  if (!snapshot.apiKey.trim() && profile.provider !== 'custom') throw new Error('모델 목록을 불러오려면 API 키를 입력하세요.');
+  const models = new Set<string>();
+  const cursors = new Set<string>();
+  let after: string | undefined;
+  do {
+    const data = await requestCloudJson({ ...snapshot, profile }, `${profile.baseUrl}/models`, null, signal, after);
+    if (!Array.isArray(data.data)) throw new Error('공급자가 올바른 모델 목록을 반환하지 않았습니다.');
+    for (const item of data.data) if (typeof item?.id === 'string' && item.id.trim()) models.add(item.id.trim());
+    if (!data.has_more) break;
+    const cursor = data.last_id || data.data.at(-1)?.id;
+    if (typeof cursor !== 'string' || !cursor || cursors.has(cursor)) throw new Error('모델 목록의 다음 페이지를 확인할 수 없습니다.');
+    cursors.add(cursor);
+    after = cursor;
+  } while (true);
+  return [...models].sort((a, b) => a.localeCompare(b));
 }
