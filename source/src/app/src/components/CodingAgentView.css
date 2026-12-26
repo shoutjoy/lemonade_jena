@@ -183,3 +183,14 @@
   .coding-shell--agent:has(> .code-workspace[hidden]):has(.coding-agent__composer[data-dock="right"]) .coding-agent__scroll { grid-column: 1; }
   .coding-shell--agent:has(> .code-workspace[hidden]) .coding-agent__composer[data-dock="right"] { grid-column: 2; }
 }
+
+.coding-agent__footer-settings { display: flex; flex-direction: column; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); min-height: 0; }
+.coding-agent__footer-settings-body { min-height: 0; max-height: 30vh; overflow: auto; padding: 2px; }
+.coding-agent__footer-settings-body[hidden] { display: none !important; }
+.coding-agent__settings-toggle { align-self: flex-start; flex-shrink: 0; margin-top: 6px; }
+@media (min-width: 761px) {
+  .coding-shell--agent .coding-agent__composer:not([data-dock="bottom"]) { display: flex; flex-direction: column; overflow: hidden; }
+  .coding-shell--agent .coding-agent__composer:not([data-dock="bottom"]) .coding-agent__command-form { flex: 1; min-height: 0; overflow: auto; }
+  .coding-shell--agent .coding-agent__composer:not([data-dock="bottom"]) .coding-agent__footer-settings { flex-shrink: 0; margin-top: auto; max-height: 60%; }
+  .coding-shell--agent .coding-agent__composer:not([data-dock="bottom"]) .coding-agent__footer-settings-body { max-height: none; overflow: auto; }
+}

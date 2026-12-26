@@ -9,6 +9,7 @@
     "edit"
   ],
   "appFeatures": [
+    "collapsible-agent-footer-settings",
     "agent-task-tabs",
     "movable-agent-task-dock",
     "editor-changed-line-shading",
@@ -25,10 +26,11 @@
     "project-root-tree",
     "cloud-ai-role-settings",
     "cloud-provider-model-discovery",
+    "chat-provider-model-selectors",
     "cloud-chat-context-budget",
     "cloud-coding-agent",
     "visible-plan-mode",
-    "session-only-cloud-keys",
+    "local-json-cloud-settings",
     "agent-adaptive-context",
     "agent-length-retry",
     "syntax-highlighted-editing",
@@ -94,7 +96,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "588B713E1CBD1EF0371D30D855707B7BA4CC9EEFC1C071E701B8EB7C474C57D1"
+      "sha256": "A93870EDFAAA3CADAF21437039E68132495F3AD09E7DA045ABDC8FE72B75E3F3"
     },
     {
       "path": "bin\\lemonade-app.cmd",

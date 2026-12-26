@@ -16,7 +16,7 @@ async function addGroq(page: Page) {
   await dialog.getByLabel('추가할 공급자').selectOption('groq');
   await dialog.getByRole('button', { name: '연결 추가', exact: true }).click();
   await dialog.getByLabel('연결 이름', { exact: true }).fill('Test Groq');
-  await dialog.getByLabel('API key · 현재 앱 세션', { exact: true }).fill('test-memory-key-do-not-persist');
+  await dialog.getByLabel('API key · 로컬 JSON 저장', { exact: true }).fill('test-memory-key-do-not-persist');
   await dialog.getByLabel('컨텍스트 한도 · tokens', { exact: true }).fill('65536');
   await dialog.getByLabel('최대 출력 · tokens', { exact: true }).fill('4096');
   const id = await dialog.getByRole('combobox', { name: '편집할 연결', exact: true }).inputValue();
@@ -26,11 +26,46 @@ async function addGroq(page: Page) {
   return dialog;
 }
 
-test('Cloud AI modal persists profiles, roles and context but keeps API keys in memory', async ({ page }, testInfo) => {
+test('Desktop saves connected keys and settings to JSON and restores them before rendering', async ({ page }) => {
+  await offlineServer(page);
+  await page.addInitScript(() => {
+    const host = window as unknown as Record<string, any>;
+    host.__TAURI_INTERNALS__ = { invoke: async (command: string, args: any) => {
+      if (command === 'load_cloud_ai_settings') return { path: 'C:\\Test\\cloud-ai.json', data: JSON.parse(sessionStorage.getItem('fixture-cloud-json') || 'null') };
+      if (command === 'save_cloud_ai_settings') { sessionStorage.setItem('fixture-cloud-json', JSON.stringify(args.data)); return; }
+      if (command === 'cloud_ai_request') return { data: [{ id: 'llama-3.3-70b-versatile' }] };
+      return null;
+    } };
+    host.api = {
+      isWebApp: false, getSettings: async () => ({}), saveSettings: async () => ({}), getPlatform: async () => 'win32',
+      getServerBaseUrl: async () => 'http://localhost:8000/api/v1', getServerAPIKey: async () => '',
+      getServerPort: async () => 8000, discoverServerPort: async () => 8000,
+      getLocalMarketplaceUrl: async () => null, signalReady: () => {},
+      onNavigate: () => () => {}, onMaximizeChange: () => () => {}, onSettingsUpdated: () => () => {},
+      onConnectionSettingsUpdated: () => () => {}, onServerPortUpdated: () => () => {},
+    };
+  });
+  await page.goto('/');
+  const dialog = await addGroq(page);
+  await dialog.getByLabel('API key · 로컬 JSON 저장').fill('desktop-auto-save-key');
+  await expect(dialog.getByRole('status').filter({ hasText: '연결 확인 후' })).toBeVisible();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-cloud-json')!));
+  expect(saved.apiKeys[saved.settings.profiles[0].id]).toBe('desktop-auto-save-key');
+  await page.reload();
+  await page.getByRole('button', { name: 'Cloud AI setting', exact: true }).first().click();
+  await expect(dialog.getByLabel('API key · 로컬 JSON 저장')).toHaveValue('desktop-auto-save-key');
+  await expect(dialog.getByLabel('컨텍스트 한도 · tokens')).toHaveValue('65536');
+  await dialog.getByRole('button', { name: '저장된 키 지우기', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-cloud-json')!).apiKeys)).toEqual({});
+  await dialog.getByRole('button', { name: '연결 삭제', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-cloud-json')!).settings.profiles)).toEqual([]);
+});
+
+test('Browser mode persists profiles and roles while desktop JSON storage is unavailable', async ({ page }, testInfo) => {
   await offlineServer(page);
   await page.goto('/');
   const dialog = await addGroq(page);
-  await expect(dialog.getByLabel('API key · 현재 앱 세션')).toHaveAttribute('type', 'password');
+  await expect(dialog.getByLabel('API key · 로컬 JSON 저장')).toHaveAttribute('type', 'password');
   const persisted = await page.evaluate(() => localStorage.getItem('jena_cloud_ai_settings_v1'));
   expect(persisted).not.toContain('test-memory-key-do-not-persist');
   const config = JSON.parse(persisted!);
@@ -39,11 +74,11 @@ test('Cloud AI modal persists profiles, roles and context but keeps API keys in 
   await page.screenshot({ path: testInfo.outputPath('cloud-ai-settings.png'), fullPage: true });
   await dialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
   await page.getByRole('button', { name: 'Cloud AI setting', exact: true }).first().click();
-  await expect(dialog.getByLabel('API key · 현재 앱 세션')).toHaveValue('test-memory-key-do-not-persist');
+  await expect(dialog.getByLabel('API key · 로컬 JSON 저장')).toHaveValue('test-memory-key-do-not-persist');
   await page.reload();
   await page.getByRole('button', { name: 'Cloud AI setting', exact: true }).first().click();
   await expect(dialog.getByLabel('컨텍스트 한도 · tokens')).toHaveValue('65536');
-  await expect(dialog.getByLabel('API key · 현재 앱 세션')).toHaveValue('');
+  await expect(dialog.getByLabel('API key · 로컬 JSON 저장')).toHaveValue('');
 });
 
 test('Agent exposes Plan directly with the configured cloud planning model', async ({ page }, testInfo) => {
@@ -82,7 +117,7 @@ test('cloud chat sends and receives with the local server offline', async ({ pag
   expect(requests[0]).toMatchObject({ model: 'llama-3.3-70b-versatile', max_tokens: 4096 });
 });
 
-test('chat picker selects saved providers independently and switches back to local', async ({ page }) => {
+test('chat separates provider and model selection and preserves other roles', async ({ page }, testInfo) => {
   await offlineServer(page);
   await page.addInitScript(() => {
     const profile = { provider: 'custom', baseUrl: 'https://cloud.example.com/v1', model: 'shared-model', contextTokens: 32768, maxOutputTokens: 4096, temperature: 0.2, timeoutSeconds: 60 };
@@ -91,32 +126,56 @@ test('chat picker selects saved providers independently and switches back to loc
       roles: { chat: 'local', plan: 'first', agent: 'second' },
     }));
   });
+  await page.route('https://cloud.example.com/v1/models', route => route.fulfill({ json: { data: [{ id: 'shared-model' }, { id: 'another-model' }] } }));
   let requests = 0;
   await page.route('https://cloud.example.com/v1/chat/completions', async route => {
     requests++;
-    expect(route.request().postDataJSON().model).toBe('shared-model');
+    expect(route.request().postDataJSON().model).toBe('another-model');
     await route.fulfill({ json: { choices: [{ message: { role: 'assistant', content: 'Selected provider reply.' }, finish_reason: 'stop' }] } });
   });
   await page.goto('/');
-  const picker = page.locator('.composer__model-button');
-  await picker.click();
-  await page.getByRole('option', { name: 'Cloud AI · First provider · shared-model', exact: true }).click();
-  await expect(picker).toContainText('First provider');
-  await picker.click();
-  await page.locator('.composer__model-search input').fill('Second provider');
-  await expect(page.getByRole('option', { name: 'Cloud AI · First provider · shared-model', exact: true })).toHaveCount(0);
-  const second = page.getByRole('option', { name: 'Cloud AI · Second provider · shared-model', exact: true });
-  await second.focus();
-  await second.press('Enter');
-  await expect(picker).toContainText('Second provider');
+  const provider = page.getByRole('combobox', { name: 'AI 공급자', exact: true });
+  await expect(provider).toHaveValue('local');
+  await expect(page.getByRole('button', { name: '모델', exact: true })).toBeVisible();
+  await provider.selectOption('first');
+  const model = page.getByRole('combobox', { name: '모델', exact: true });
+  await expect(model).toBeEnabled();
+  await expect(model).toHaveValue('shared-model');
+  await provider.selectOption('second');
+  await expect(model).toBeEnabled();
+  await model.selectOption('another-model');
+  await expect(provider).toHaveValue('second');
+  await expect(model).toHaveValue('another-model');
+  const profiles = await page.evaluate(() => JSON.parse(localStorage.getItem('jena_cloud_ai_settings_v1')!).profiles);
+  expect(profiles[0].model).toBe('shared-model');
+  expect(profiles[1].model).toBe('another-model');
+  await page.screenshot({ path: testInfo.outputPath('chat-provider-model.png'), fullPage: true });
   await page.locator('.composer__input').fill('Hello from the selected provider');
   await page.locator('.composer__send').click();
   await expect(page.locator('.message--assistant').last()).toContainText('Selected provider reply.');
   expect(requests).toBe(1);
+  await provider.selectOption('local');
+  const picker = page.getByRole('button', { name: '모델', exact: true });
   await picker.click();
+  await expect(page.locator('.composer__model-results')).not.toContainText('Second provider');
   await page.locator('.composer__model-results [data-row-id="Bonsai-8B-gguf"]').click();
   await expect(picker).toContainText('Bonsai-8B-gguf');
   const roles = await page.evaluate(() => JSON.parse(localStorage.getItem('jena_cloud_ai_settings_v1')!).roles);
   expect(roles).toEqual({ chat: 'local', plan: 'first', agent: 'second' });
 });
 
+
+test('chat keeps the saved model when provider discovery fails', async ({ page }) => {
+  await offlineServer(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('jena_cloud_ai_settings_v1', JSON.stringify({
+      profiles: [{ id: 'saved', name: 'Saved provider', provider: 'custom', baseUrl: 'https://cloud.example.com/v1', model: 'saved-model', contextTokens: 32768, maxOutputTokens: 4096, temperature: 0.2, timeoutSeconds: 60 }],
+      roles: { chat: 'saved', plan: 'local', agent: 'local' },
+    }));
+  });
+  await page.route('https://cloud.example.com/v1/models', route => route.fulfill({ status: 503, json: {} }));
+  await page.goto('/');
+  await expect(page.getByRole('combobox', { name: '모델', exact: true })).toBeEnabled();
+  await expect(page.getByRole('combobox', { name: '모델', exact: true })).toHaveValue('saved-model');
+  await expect(page.getByRole('status').filter({ hasText: '저장된 모델을 사용합니다' })).toBeVisible();
+});

@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { I18nProvider } from './i18n';
 import { installUiZoomShortcuts } from './uiZoom';
+import { initializeCloudSettings } from './features/cloudAI/cloudAI';
 
 type StartupMetrics = {
   documentStartMs?: number;
@@ -204,8 +205,8 @@ watchFirstUsableFrame(rootElement);
 // React can render behind the white cover while CSS and JS finish their critical
 // work. The cover is removed only after both the active view and usable styles
 // are ready, eliminating FOUC without serializing React behind CSS loading.
-root.render(
+void initializeCloudSettings().then(() => root.render(
   <I18nProvider>
     <App />
   </I18nProvider>,
-);
+));

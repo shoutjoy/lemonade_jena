@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CLOUD_PROVIDERS, createCloudProfile, loadCloudSettings, saveCloudSettings, getCloudApiKey, setCloudApiKey, requestCloudCompletion, listCloudModels, type CloudProfile, type CloudRole, type CloudProvider } from '../features/cloudAI/cloudAI';
+import { CLOUD_PROVIDERS, createCloudProfile, loadCloudSettings, saveCloudSettings, getCloudApiKey, setCloudApiKey, requestCloudCompletion, listCloudModels, flushCloudSettings, cloudStorageStatus, type CloudProfile, type CloudRole, type CloudProvider } from '../features/cloudAI/cloudAI';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import './CloudAISettings.css';
 
@@ -38,6 +38,8 @@ export default function CloudAISettings({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', escape);
   }, [onClose]);
   const profile = settings.profiles.find(item => item.id === selected);
+  const latest = useRef({ settings, selected, key });
+  latest.current = { settings, selected, key };
   useEffect(() => {
     setModels([]);
     setModelNotice('');
@@ -48,6 +50,7 @@ export default function CloudAISettings({ onClose }: { onClose: () => void }) {
       void listCloudModels({ profile: { ...profile }, apiKey: key.trim() }, abort.signal).then(items => {
         if (abort.signal.aborted) return;
         setModels(items);
+        void save(true);
         setModelNotice(items.length ? `연결 확인 · 사용 가능한 모델 ${items.length}개` : '공급자가 반환한 모델이 없습니다. 모델 ID를 직접 입력할 수 있습니다.');
       }).catch(error => {
         if (!abort.signal.aborted) setModelNotice(`모델 목록 조회 실패: ${String(error)}`);
@@ -57,15 +60,22 @@ export default function CloudAISettings({ onClose }: { onClose: () => void }) {
   }, [selected, profile?.baseUrl, profile?.provider, key, modelRefresh]);
   const update = (change: Partial<CloudProfile>) => setSettings(current => ({ ...current, profiles: current.profiles.map(item => item.id === selected ? { ...item, ...change } : item) }));
   const select = (id: string) => { if (selected) setCloudApiKey(selected, key); setSelected(id); setKey(getCloudApiKey(id)); setNotice(''); };
-  const save = () => {
-    try { saveCloudSettings(settings); if (selected) setCloudApiKey(selected, key); setNotice('설정을 저장했습니다. 다음 요청부터 역할별 모델이 적용됩니다.'); return true; }
-    catch (error) { setNotice(String(error)); return false; }
-  };
+  async function save(automatic = false) {
+    try {
+      const current = latest.current;
+      if (current.selected) setCloudApiKey(current.selected, current.key);
+      saveCloudSettings(current.settings);
+      await flushCloudSettings();
+      setNotice(automatic ? '연결 확인 후 API 키와 설정을 저장했습니다.' : '설정을 저장했습니다. 다음 요청부터 역할별 모델이 적용됩니다.');
+      return true;
+    } catch (error) { setNotice(`저장 실패: ${String(error)}`); return false; }
+  }
   const test = async () => {
     if (!profile) return;
     const abort = new AbortController(); controller.current = abort; setTesting(true); setNotice('실제 생성 요청 중…');
     try {
       const result = await requestCloudCompletion({ profile: { ...profile }, apiKey: key }, [{ role: 'user', content: 'Reply with OK.' }], abort.signal);
+      if (!await save(true)) return;
       setModelRefresh(value => value + 1);
       setNotice(`실제 응답 확인: ${String(result.message.content).slice(0, 180)}`);
     } catch (error) { setNotice(abort.signal.aborted ? '연결 테스트를 중지했습니다.' : String(error)); }
@@ -81,7 +91,7 @@ export default function CloudAISettings({ onClose }: { onClose: () => void }) {
       {profile ? <fieldset disabled={testing}><div className="cloud-ai-fields">
         <label>연결 이름<input value={profile.name} onChange={event => update({ name: event.target.value })} /></label>
         <label>API Base URL<input value={profile.baseUrl} onChange={event => update({ baseUrl: event.target.value })} placeholder="https://…/v1" /></label>
-        <label>API key · 현재 앱 세션<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="API key 입력" /></label>
+        <label>API key · 로컬 JSON 저장<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="API key 입력" /></label>
         <div><label>모델 ID<input value={profile.model} onChange={event => update({ model: event.target.value })} /></label>
           <select aria-label="연결 가능한 모델" value={models.includes(profile.model) ? profile.model : ''} disabled={loadingModels || !models.length} onChange={event => { if (event.target.value) update({ model: event.target.value }); }}>
             <option value="">{loadingModels ? '모델 목록 불러오는 중…' : '사용 가능한 모델 선택'}</option>
@@ -92,10 +102,10 @@ export default function CloudAISettings({ onClose }: { onClose: () => void }) {
         <label>최대 출력 · tokens<input type="number" min="1" value={profile.maxOutputTokens} onChange={event => update({ maxOutputTokens: Number(event.target.value) })} /></label>
         <label>Temperature<input type="number" min="0" max="2" step="0.1" value={profile.temperature} onChange={event => update({ temperature: Number(event.target.value) })} /></label>
         <label>대기 한도 · 초<input type="number" min="10" max="600" value={profile.timeoutSeconds} onChange={event => update({ timeoutSeconds: Number(event.target.value) })} /></label>
-      </div><div className="cloud-ai-toolbar"><button type="button" className="btn btn--ghost" disabled={loadingModels || (!key.trim() && profile.provider !== 'custom')} onClick={() => setModelRefresh(value => value + 1)}>연결·모델 목록 새로고침</button><span role="status" aria-live="polite">{loadingModels ? '모델 목록 불러오는 중…' : modelNotice}</span></div><p>API 키를 입력하면 해당 연결에서 제공하는 모델을 자동으로 불러옵니다. 모델별 채팅·도구 지원과 사용 권한·할당량은 실제 응답 테스트로 확인하세요.</p><p>컨텍스트는 입력·도구 정의·출력을 합친 한도입니다. 토큰 추정치가 한도를 넘으면 내용을 생략하지 않고 안내합니다. 공급자의 실제 모델 한도에 맞춰 입력하세요.</p><div className="cloud-ai-toolbar"><button className="btn btn--ghost" onClick={() => void test()}>실제 응답 테스트</button><button className="btn btn--ghost" onClick={() => { setCloudApiKey(selected, ''); setKey(''); }}>세션 키 지우기</button><button className="btn btn--ghost" onClick={() => { setCloudApiKey(selected, ''); const remaining = settings.profiles.filter(item => item.id !== selected); setSettings(current => ({ profiles: remaining, roles: Object.fromEntries(Object.entries(current.roles).map(([role, id]) => [role, id === selected ? 'local' : id])) as Record<CloudRole, string> })); setSelected(remaining[0]?.id || ''); setKey(getCloudApiKey(remaining[0]?.id || '')); }}>연결 삭제</button></div></fieldset> : <p>AI Studio, Groq, EXAONE, OpenAI 또는 OpenAI 호환 연결을 추가하세요.</p>}
+      </div><div className="cloud-ai-toolbar"><button type="button" className="btn btn--ghost" disabled={loadingModels || (!key.trim() && profile.provider !== 'custom')} onClick={() => setModelRefresh(value => value + 1)}>연결·모델 목록 새로고침</button><span role="status" aria-live="polite">{loadingModels ? '모델 목록 불러오는 중…' : modelNotice}</span></div><p>API 키를 입력하면 해당 연결에서 제공하는 모델을 자동으로 불러옵니다. 모델별 채팅·도구 지원과 사용 권한·할당량은 실제 응답 테스트로 확인하세요.</p><p>컨텍스트는 입력·도구 정의·출력을 합친 한도입니다. 토큰 추정치가 한도를 넘으면 내용을 생략하지 않고 안내합니다. 공급자의 실제 모델 한도에 맞춰 입력하세요.</p><div className="cloud-ai-toolbar"><button className="btn btn--ghost" onClick={() => void test()}>실제 응답 테스트</button><button className="btn btn--ghost" onClick={() => { setCloudApiKey(selected, ''); setKey(''); latest.current.key = ''; void save(); }}>저장된 키 지우기</button><button className="btn btn--ghost" onClick={() => { setCloudApiKey(selected, ''); const remaining = settings.profiles.filter(item => item.id !== selected); const next = { profiles: remaining, roles: Object.fromEntries(Object.entries(settings.roles).map(([role, id]) => [role, id === selected ? 'local' : id])) as Record<CloudRole, string> }; setSettings(next); latest.current = { settings: next, selected: '', key: '' }; void save(); setSelected(remaining[0]?.id || ''); setKey(getCloudApiKey(remaining[0]?.id || '')); }}>연결 삭제</button></div></fieldset> : <p>AI Studio, Groq, EXAONE, OpenAI 또는 OpenAI 호환 연결을 추가하세요.</p>}
       </section>
-      <p>API 키는 디스크에 저장하지 않습니다. 앱을 다시 열면 다시 입력하세요. 연결 테스트는 실제 API 사용량을 소비합니다. 파일과 대화는 선택한 공급자에게 전송됩니다.</p>
-      <p role="status" aria-live="polite">{notice}</p><footer>{testing && <button className="btn btn--ghost" onClick={() => controller.current?.abort()}>테스트 중지</button>}<button className="btn btn--primary" disabled={testing} onClick={() => save()}>설정 저장·적용</button><button className="btn btn--ghost" onClick={onClose}>닫기</button></footer>
+      <p>{cloudStorageStatus()} 앱을 다시 열면 저장된 연결을 자동으로 불러옵니다. 연결 테스트는 실제 API 사용량을 소비합니다. 파일과 대화는 선택한 공급자에게 전송됩니다.</p>
+      <p role="status" aria-live="polite">{notice}</p><footer>{testing && <button className="btn btn--ghost" onClick={() => controller.current?.abort()}>테스트 중지</button>}<button className="btn btn--primary" disabled={testing} onClick={() => void save()}>설정 저장·적용</button><button className="btn btn--ghost" onClick={onClose}>닫기</button></footer>
     </div>
   </div>;
 }

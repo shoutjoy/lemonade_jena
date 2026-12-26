@@ -12,6 +12,50 @@ export type CloudSnapshot = { profile: CloudProfile; apiKey: string };
 export const CLOUD_SETTINGS_EVENT = 'jena-cloud-ai-settings';
 const STORAGE_KEY = 'jena_cloud_ai_settings_v1';
 const keys = new Map<string, string>();
+const isDesktop = () => typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
+let storagePath = '';
+let storageError = '';
+let pendingSave: Promise<void> = Promise.resolve();
+
+export function cloudStorageStatus(): string {
+  return storageError || (isDesktop() ? `API 키와 설정은 로컬 JSON에 평문으로 저장됩니다: ${storagePath}` : '브라우저에서는 키를 현재 세션에만 보관합니다. 로컬 JSON 저장은 데스크톱 앱에서 지원합니다.');
+}
+
+export async function initializeCloudSettings(): Promise<void> {
+  if (!isDesktop()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const result = await invoke<{ path: string; data: { version: number; settings: CloudSettings; apiKeys: Record<string, string> } | null }>('load_cloud_ai_settings');
+    storagePath = result.path;
+    if (!result.data) return;
+    if (result.data.version !== 1 || !result.data.apiKeys || typeof result.data.apiKeys !== 'object' || Array.isArray(result.data.apiKeys)) throw new Error('저장 형식을 확인하세요.');
+    const clean = validateCloudSettings(result.data.settings);
+    const restored = new Map<string, string>();
+    for (const profile of clean.profiles) {
+      const key = result.data.apiKeys[profile.id];
+      if (key !== undefined && typeof key !== 'string') throw new Error('API 키 형식을 확인하세요.');
+      if (key?.trim()) restored.set(profile.id, key.trim());
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+    keys.clear();
+    restored.forEach((key, id) => keys.set(id, key));
+  } catch {
+    storageError = 'Cloud AI JSON을 불러오지 못했습니다. 기존 파일 보호를 위해 저장을 중지했습니다. user-settings/cloud-ai.json 파일과 접근 권한을 확인한 뒤 앱을 다시 여세요.';
+  }
+}
+
+export function flushCloudSettings(): Promise<void> { return pendingSave; }
+
+function persistCloudSettings(settings: CloudSettings): void {
+  if (!isDesktop()) return;
+  if (storageError) throw new Error(storageError);
+  const data = { version: 1, settings, apiKeys: Object.fromEntries(settings.profiles.filter(profile => keys.has(profile.id)).map(profile => [profile.id, keys.get(profile.id)])) };
+  pendingSave = pendingSave.catch(() => {}).then(async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('save_cloud_ai_settings', { data });
+  });
+  void pendingSave.catch(() => {});
+}
 export const CLOUD_PROVIDERS: { id: CloudProvider; name: string; baseUrl: string; model: string; contextTokens: number; maxOutputTokens: number }[] = [
   { id: 'aistudio', name: 'AI Studio (Gemini)', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash-lite', contextTokens: 1048576, maxOutputTokens: 8192 },
   { id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', contextTokens: 32768, maxOutputTokens: 4096 },
@@ -73,6 +117,7 @@ export function saveCloudSettings(settings: CloudSettings): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
   const ids = new Set(clean.profiles.map(profile => profile.id));
   for (const id of keys.keys()) if (!ids.has(id)) keys.delete(id);
+  persistCloudSettings(clean);
   window.dispatchEvent(new Event(CLOUD_SETTINGS_EVENT));
 }
 
@@ -94,7 +139,7 @@ export async function requestCloudCompletion(
 ): Promise<{ message: ChatMessage; finishReason: string }> {
   if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
   const profile = validateCloudSettings({ profiles: [snapshot.profile], roles: { chat: snapshot.profile.id, plan: 'local', agent: 'local' } }).profiles[0];
-  if (!snapshot.apiKey.trim() && profile.provider !== 'custom') throw new Error(`${profile.name}: Cloud AI setting에서 이번 실행에 사용할 API 키를 입력하세요.`);
+  if (!snapshot.apiKey.trim() && profile.provider !== 'custom') throw new Error(`${profile.name}: Cloud AI setting에서 API 키를 입력하고 저장하세요.`);
   if (profile.provider === 'exaone' && messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type !== 'text'))) throw new Error('LG EXAONE 프로필은 텍스트 입력만 지원합니다.');
   const estimatedInput = agentPromptTokens(messages, tools);
   if (estimatedInput + profile.maxOutputTokens + Math.max(256, Math.ceil(profile.contextTokens * 0.05)) > profile.contextTokens) {

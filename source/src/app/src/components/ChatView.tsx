@@ -24,10 +24,11 @@ import { backendCompactLabel, capabilityColor } from '../modelPresentation';
 import { scheduleIdleWork } from '../startupScheduler';
 import { useI18n, type Translate } from '../i18n';
 import ChatReadinessProgress from './ChatReadinessProgress';
+import ChatProviderPicker from './ChatProviderPicker';
 import ResearchSearch from './ResearchSearch';
 import { automaticResearch, type ResearchOptions } from '../features/research/automaticResearch';
 import ContextMeter from './ContextMeter';
-import { captureCloudConfig, loadCloudSettings, saveCloudSettings, CLOUD_PROVIDERS, requestCloudCompletion, CLOUD_SETTINGS_EVENT, type CloudSnapshot } from '../features/cloudAI/cloudAI';
+import { captureCloudConfig, loadCloudSettings, saveCloudSettings, requestCloudCompletion, CLOUD_SETTINGS_EVENT, type CloudSnapshot } from '../features/cloudAI/cloudAI';
 import { continuationFor } from '../features/chat/continuation';
 import { isFollowUpRequest, requestHistory, removeQuestionTurn } from '../features/chat/requestContext';
 import { loadWritingStyle, saveWritingStyle, type WritingStyle } from '../features/chat/writingStyle';
@@ -1922,13 +1923,6 @@ const ChatView: React.FC<ChatViewProps> = ({
       : options;
     return filtered.slice(0, 80);
   }, [audioInputForLoaded, capabilityForLoaded, downloadItems, knownModelInfos, modelPickerQuery, selectableModels]);
-
-  const cloudPickerOptions = useMemo(() => {
-    const query = modelPickerQuery.trim().toLowerCase();
-    return cloudSettings.profiles.filter(profile =>
-      `${profile.name} ${profile.model} ${CLOUD_PROVIDERS.find(provider => provider.id === profile.provider)?.name || ''} cloud`.toLowerCase().includes(query),
-    );
-  }, [cloudSettings, modelPickerQuery]);
 
   const selectChatProvider = useCallback((profileId: string) => {
     const settings = loadCloudSettings();
@@ -5064,17 +5058,19 @@ ${index}`;
         {pendingCodeSelection && <CodeSelectionAttachment selection={pendingCodeSelection} onRemove={() => setPendingCodeSelection(undefined)} />}
         <div className="composer__toolbar">
           <button type="button" className="btn btn--ghost" onClick={() => window.dispatchEvent(new Event('open-cloud-ai-settings'))}>Cloud AI setting</button>
-          {cloudProfile && <span role="status">Cloud AI · {cloudProfile.model} · Context {cloudProfile.contextTokens.toLocaleString()} tok</span>}
-          {(modelPickerOptions.length > 0 || cloudSettings.profiles.length > 0 || modelPickerOpen) && (
+          <ChatProviderPicker settings={cloudSettings} profile={cloudProfile} disabled={isBusy || Boolean(modelPickerLoading)} onProviderChange={handleCloudPickerSelect} />
+          {!cloudProfile && (modelPickerOptions.length > 0 || modelPickerOpen) && (
             <div className="composer__model-picker" ref={modelPickerRef}>
-              <span className="composer__model-label">{t('Model')}</span>
+              <span className="composer__model-label">모델</span>
               <div className="composer__model-stack">
                 <button
                   type="button"
                   className="composer__model-button"
                   onClick={() => { setModelPickerOpen(v => !v); setModelPickerError(null); }}
-                  aria-haspopup="listbox"
+                  aria-label="모델"
+                  aria-haspopup="dialog"
                   aria-expanded={modelPickerOpen}
+                  disabled={isBusy || Boolean(modelPickerLoading)}
                 >
                   {!cloudProfile && currentLoadedModel ? (
                     <span className={`composer__model-mode composer__model-mode--${modelModeBadge(currentCapability, currentRecipe)}`}>
@@ -5084,7 +5080,7 @@ ${index}`;
                   ) : (
                     <ModelModeIcons capability={currentCapability} recipe={currentRecipe} audioInput={supportsChatAudioInput} size={14} />
                   )}
-                  <span className="composer__model-button-name">{cloudProfile ? `${cloudProfile.name} · ${cloudProfile.model}` : currentModel}</span>
+                  <span className="composer__model-button-name">{currentModel}</span>
                   {selectableModels.length > 0 && (
                     <span className="composer__model-button-badge">({selectableModels.length})</span>
                   )}
@@ -5123,26 +5119,10 @@ ${index}`;
                     className="composer__model-results"
                     label={t('Models')}
                     onRowActivate={name => {
-                      const cloud = cloudPickerOptions.find(profile => `cloud:${profile.id}` === name);
-                      if (cloud) { handleCloudPickerSelect(cloud.id); return; }
                       const option = modelPickerOptions.find(item => item.name === name);
                       if (option) handleModelPickerSelect(option);
                     }}
                   >
-                    {cloudPickerOptions.map(profile => (
-                      <WorkspaceListRow
-                        key={`cloud:${profile.id}`}
-                        rowId={`cloud:${profile.id}`}
-                        capability="chat"
-                        title={`${profile.name} · ${profile.model}`}
-                        meta={['Cloud AI', CLOUD_PROVIDERS.find(provider => provider.id === profile.provider)?.name || profile.provider]}
-                        selected={cloudProfile?.id === profile.id}
-                        disabled={isBusy || Boolean(modelPickerLoading)}
-                        tabIndex={cloudProfile?.id === profile.id ? 0 : -1}
-                        ariaLabel={`Cloud AI · ${profile.name} · ${profile.model}`}
-                        onClick={() => handleCloudPickerSelect(profile.id)}
-                      />
-                    ))}
                     {modelPickerOptions.map(option => {
                       const isLoading = modelPickerLoading === option.name;
                       const isUnloading = modelPickerUnloading === option.name;
@@ -5195,7 +5175,7 @@ ${index}`;
                         />
                       );
                     })}
-                    {modelPickerOptions.length === 0 && cloudPickerOptions.length === 0 && <li className="composer__model-empty">{t('No matching models')}</li>}
+                    {modelPickerOptions.length === 0 && <li className="composer__model-empty">{t('No matching models')}</li>}
                   </WorkspaceList>
                   {modelPickerLoading && <div className="composer__model-loading-bar">{t('Loading {model}…', { model: modelPickerLoading })}</div>}
                   {modelPickerError && <div className="composer__model-error">{modelPickerError}</div>}

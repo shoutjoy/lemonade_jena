@@ -45,7 +45,7 @@ fn write_cloud_settings(path: &std::path::Path, data: &Value) -> Result<(), Stri
         std::fs::rename(&temp, path).map_err(|_| "Cloud AI JSON 파일을 교체하지 못했습니다.")
     })();
     if result.is_err() { let _ = std::fs::remove_file(temp); }
-    result
+    result.map_err(str::to_string)
 }
 
 #[tauri::command]
@@ -135,6 +135,18 @@ pub(crate) fn cancel_cloud_ai_request(id: String, state: tauri::State<'_, CloudR
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn json_roundtrip_replaces_keys_and_preserves_file_on_invalid_input() {
+        let path = std::env::temp_dir().join(format!("jena-cloud-test-{}.json", std::process::id()));
+        let mut data = serde_json::json!({ "version": 1, "settings": { "profiles": [], "roles": {} }, "apiKeys": { "test": "fixture-key" } });
+        write_cloud_settings(&path, &data).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(), data);
+        data["apiKeys"] = serde_json::json!({});
+        write_cloud_settings(&path, &data).unwrap();
+        assert!(write_cloud_settings(&path, &serde_json::json!({})).is_err());
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(), data);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn restrict_destinations_and_credential_urls() {
         assert!(validate_url("https://api.example.com/v1/chat/completions").is_ok());

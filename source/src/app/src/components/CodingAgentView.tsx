@@ -36,12 +36,14 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   });
   const moveDock = (position: 'bottom' | 'left' | 'right') => {
     setDock(position);
+    setSettingsOpen(position === 'bottom');
     try { localStorage.setItem('jena_agent_task_dock', position); } catch { /* The selected position remains usable for this session. */ }
   };
   useEffect(() => {
     const frame = requestAnimationFrame(() => document.getElementById(`coding-task-tab-${activeTaskTab}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
     return () => cancelAnimationFrame(frame);
   }, [activeTaskTab, dock, taskTabs.length]);
+  const [settingsOpen, setSettingsOpen] = useState(dock === 'bottom');
   const [modelOpen, setModelOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -405,7 +407,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <small>{mode !== 'edit' ? '읽기 전용: 파일 수정과 명령 실행 도구를 제공하지 않습니다.' : targetFile || selection ? '지정 범위 밖의 파일 수정과 셸 명령은 허용하지 않습니다.' : '파일을 지정하거나 Ctrl+L로 원문 영역을 가져와 작업 범위를 좁힐 수 있습니다.'}</small>
     </section>
     </div></details>
-      <button type="button" className="btn btn--ghost" onClick={() => { setModelOpen(true); requestAnimationFrame(() => document.getElementById('coding-agent-model')?.focus()); }}>작업 모델</button>
+      <button type="button" className="btn btn--ghost" onClick={() => { setSettingsOpen(true); setModelOpen(true); requestAnimationFrame(() => document.getElementById('coding-agent-model')?.focus()); }}>작업 모델</button>
       <button type="button" className="btn btn--ghost" aria-expanded={historyOpen} aria-controls="coding-agent-history" onClick={() => setHistoryOpen(open => !open)}>히스토리 ({histories.length})</button>
       <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} onClick={() => { historyStarted.current = true; setSelectedHistory(undefined); setEvents([]); setRunInfo(undefined); setStats(undefined); setElapsed(0); setJobs([]); setTask(''); inputRef.current?.focus(); }}>새 작업</button>
     </nav>
@@ -481,32 +483,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </details>
     </div>
     <div className="coding-agent__composer" data-dock={dock} role="region" aria-label="Agent 작업">
-      <div className="coding-agent__dock" role="group" aria-label="작업창 위치">
-        <span>작업창 위치</span>
-        {([['bottom', '하단'], ['left', '왼쪽'], ['right', '오른쪽']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={dock === value} onClick={() => moveDock(value)}>{label}</button>)}
-      </div>
-      <div className="coding-agent__modes" role="group" aria-label="작업 모드">
-        {([['edit', 'Agent · 구현'], ['plan', 'Plan · 계획'], ['review', '코드 분석']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={mode === value} disabled={busy} onClick={() => setMode(value)}>{label}</button>)}
-      </div>
-      <div className="coding-agent__composer-tools">
-        <button type="button" className="btn btn--ghost" aria-expanded={modelOpen} aria-controls="coding-agent-model-panel" title={`작업 모델: ${effectiveModel || '모델 선택'}`} onClick={() => setModelOpen(open => !open)}><span aria-hidden="true">{modelOpen ? '▾' : '▸'}</span> 작업 모델</button>
-        <button type="button" className="btn btn--ghost" aria-expanded={taskOpen} aria-controls="coding-agent-task-panel" onClick={() => setTaskOpen(open => !open)}><span aria-hidden="true">{taskOpen ? '▾' : '▸'}</span> 작업 지시</button>
-      </div>
-      <div id="coding-agent-model-panel" className="coding-agent__model-fold" hidden={!modelOpen}>
-      <p className="coding-agent__connection" role="status">{cloud ? `Cloud AI · ${cloud.profile.name} · ${effectiveModel} · 컨텍스트 ${cloud.profile.contextTokens.toLocaleString()} tok · 출력 ${cloud.profile.maxOutputTokens.toLocaleString()} tok` : `로컬 모델 · ${model || '선택 필요'}`} · {mode === 'edit' ? '프로젝트 구현·수정' : '읽기 전용 · 파일 분석과 계획'}</p>
-      <div className="coding-agent__model coding-agent__model--composer">
-      {modelPicker('coding-agent-model')}
-      <button className="btn btn--ghost" type="button" disabled={!native || busy || !effectiveModel} onClick={() => void start(true)}>모델 도구 호출 검사</button>
-      <p role="status">{probe}</p>
-      <small>도구 호출 검사는 실행 호환성을 확인합니다. 코드 품질과 복잡한 작업 수행 능력까지 보장하지는 않습니다.</small>
-      </div>
-      </div>
-    <form onSubmit={event => { event.preventDefault(); void start(false); }}>
-      <div id="coding-agent-task-panel" className="coding-agent__task-fold" hidden={!taskOpen}>
-      <div className="coding-agent__quick" aria-label="빠른 작업 지시">
-        {[['오류 수정', '오류 원인을 찾고 관련 코드를 수정해줘.'], ['리팩터링', '기존 동작을 유지하면서 코드를 읽기 쉽게 리팩터링해줘.'], ['테스트 추가', '현재 동작을 확인하는 테스트를 추가해줘.'], ['주석·문서', '이 코드의 사용법과 필요한 설명을 정리해줘.']].map(([label, text]) => <button key={label} type="button" className="btn btn--ghost" onClick={() => quickTask(text)}>{label}</button>)}
-      </div>
-      </div>
+    <form className="coding-agent__command-form" onSubmit={event => { event.preventDefault(); void start(false); }}>
       <div className="coding-agent__task-heading">
         <label className="coding-agent__input-label" htmlFor="coding-agent-task">작업 명령</label>
         <button type="button" className="btn btn--ghost coding-agent__add-task" aria-label="새 작업 명령 추가" title="새 작업 명령 탭 추가" onClick={addTaskTab}>+</button>
@@ -543,6 +520,36 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <p>셸 명령은 현재 사용자 권한으로 실행되며 프로젝트 밖의 파일이나 네트워크에도 접근할 수 있습니다. 내용을 확인한 후 승인하세요.</p>
       <div className="coding-agent__actions"><button type="button" className="btn btn--primary" onClick={() => decide(true)}>이 명령 실행</button><button type="button" className="btn btn--ghost" onClick={() => decide(false)}>거절</button></div>
     </section>}
+    <section className="coding-agent__footer-settings" aria-label="작업 설정">
+      <div id="coding-agent-footer-settings" className="coding-agent__footer-settings-body" hidden={!settingsOpen}>
+      <div className="coding-agent__dock" role="group" aria-label="작업창 위치">
+        <span>작업창 위치</span>
+        {([['bottom', '하단'], ['left', '왼쪽'], ['right', '오른쪽']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={dock === value} onClick={() => moveDock(value)}>{label}</button>)}
+      </div>
+      <div className="coding-agent__modes" role="group" aria-label="작업 모드">
+        {([['edit', 'Agent · 구현'], ['plan', 'Plan · 계획'], ['review', '코드 분석']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={mode === value} disabled={busy} onClick={() => setMode(value)}>{label}</button>)}
+      </div>
+      <div className="coding-agent__composer-tools">
+        <button type="button" className="btn btn--ghost" aria-expanded={modelOpen} aria-controls="coding-agent-model-panel" title={`작업 모델: ${effectiveModel || '모델 선택'}`} onClick={() => setModelOpen(open => !open)}><span aria-hidden="true">{modelOpen ? '▾' : '▸'}</span> 작업 모델</button>
+        <button type="button" className="btn btn--ghost" aria-expanded={taskOpen} aria-controls="coding-agent-task-panel" onClick={() => setTaskOpen(open => !open)}><span aria-hidden="true">{taskOpen ? '▾' : '▸'}</span> 작업 지시</button>
+      </div>
+      <div id="coding-agent-model-panel" className="coding-agent__model-fold" hidden={!modelOpen}>
+      <p className="coding-agent__connection" role="status">{cloud ? `Cloud AI · ${cloud.profile.name} · ${effectiveModel} · 컨텍스트 ${cloud.profile.contextTokens.toLocaleString()} tok · 출력 ${cloud.profile.maxOutputTokens.toLocaleString()} tok` : `로컬 모델 · ${model || '선택 필요'}`} · {mode === 'edit' ? '프로젝트 구현·수정' : '읽기 전용 · 파일 분석과 계획'}</p>
+      <div className="coding-agent__model coding-agent__model--composer">
+      {modelPicker('coding-agent-model')}
+      <button className="btn btn--ghost" type="button" disabled={!native || busy || !effectiveModel} onClick={() => void start(true)}>모델 도구 호출 검사</button>
+      <p role="status">{probe}</p>
+      <small>도구 호출 검사는 실행 호환성을 확인합니다. 코드 품질과 복잡한 작업 수행 능력까지 보장하지는 않습니다.</small>
+      </div>
+      </div>
+      <div id="coding-agent-task-panel" className="coding-agent__task-fold" hidden={!taskOpen}>
+      <div className="coding-agent__quick" aria-label="빠른 작업 지시">
+        {[['오류 수정', '오류 원인을 찾고 관련 코드를 수정해줘.'], ['리팩터링', '기존 동작을 유지하면서 코드를 읽기 쉽게 리팩터링해줘.'], ['테스트 추가', '현재 동작을 확인하는 테스트를 추가해줘.'], ['주석·문서', '이 코드의 사용법과 필요한 설명을 정리해줘.']].map(([label, text]) => <button key={label} type="button" className="btn btn--ghost" onClick={() => quickTask(text)}>{label}</button>)}
+      </div>
+      </div>
+      </div>
+      <button type="button" className="btn btn--ghost coding-agent__settings-toggle" aria-expanded={settingsOpen} aria-controls="coding-agent-footer-settings" onClick={() => setSettingsOpen(open => !open)}><span aria-hidden="true">{settingsOpen ? '▾' : '▸'}</span> 작업 설정</button>
+    </section>
     </div>
   </section>;
 }

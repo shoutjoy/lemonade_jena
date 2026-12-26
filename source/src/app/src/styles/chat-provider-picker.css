@@ -1,0 +1,39 @@
+.composer__provider-field {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer__provider-field > span { flex-shrink: 0; }
+
+.composer__provider-field select {
+  min-width: 120px;
+  max-width: min(340px, 60vw);
+  min-height: 32px;
+  padding: 5px 28px 5px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.composer__provider-field select:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 2px;
+}
+
+.composer__provider-field select:disabled { opacity: 0.6; cursor: default; }
+.composer__cloud-model-field { min-width: 0; max-width: 100%; }
+.composer__cloud-model-field > small {
+  display: block;
+  max-width: 340px;
+  margin-top: var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}

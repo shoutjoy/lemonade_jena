@@ -3,9 +3,10 @@
 The top navigation **Cloud AI setting** button opens AI JENA configuration.
 Add a provider, enter its API key and exact model ID, assign it to Chat, Plan,
 or Agent, then save. Each role can keep using the selected local model instead.
-Chat의 Model 목록에서도 저장된 클라우드 연결을 이름·공급자·모델 ID로 검색하고 선택할 수 있습니다.
-클라우드 연결을 선택하면 Chat 역할에 저장되며, 로컬 모델을 선택하면 Chat 역할은 로컬로 전환됩니다.
-Plan과 Agent의 역할 설정은 유지됩니다.
+Chat에서는 `AI 공급자`와 `모델`을 각각 선택합니다. 공급자는 로컬 Lemonade 또는 저장된 클라우드 연결이며, 같은 공급자의 연결이 여럿이면 연결 이름으로 구분합니다.
+클라우드는 선택한 연결의 모델 목록을 조회하고, 조회에 실패하면 저장된 모델을 유지합니다. 모델 변경은 해당 연결에 저장됩니다.
+공급자 선택은 Chat 역할에 저장되며 Plan과 Agent의 역할 선택은 유지됩니다. 같은 연결을 여러 역할에서 사용하면 변경된 모델도 공유합니다.
+로컬 모델 선택은 기존 검색·다운로드·로딩 기능을 사용합니다.
 
 The same connection can serve all three roles; multiple connections to one
 provider can use different models and token budgets.
@@ -16,9 +17,13 @@ definitions and a safety margin. Requests that exceed the configured budget
 fail with an explanation instead of silently dropping conversation turns.
 This client budget does not change a cloud model's actual context capacity.
 
-API keys remain in the app process memory and must be re-entered after restart.
-Only connection metadata and role assignments are stored in local client
-settings. Existing MDproViewer credentials and conversations are not imported.
+Desktop API keys, connection metadata, token budgets and role assignments are
+saved together in `%LOCALAPPDATA%\lemonade_server\user-settings\cloud-ai.json`
+(version 1, settings and apiKeys). Keys are plain text; keep this file private.
+Successful model discovery or response tests save automatically; the Save button
+also saves edits. The file loads before the app renders on restart. Removing a
+connection or clearing its saved key updates the JSON. Browser mode retains
+session-only keys. Corrupt or unreadable JSON blocks writes to protect the file. Existing MDproViewer credentials and conversations are not imported.
 The response-test button performs a real generation and may consume quota.
 Agent commands retain the existing explicit per-command approval step.
 
@@ -64,3 +69,18 @@ automatic-sync tests passed. The Windows app was built using
 matched the manifest. App SHA-256:
 `D42628568A37103BF60DB78D19C87127A0319D7C78429BFC8D15A57FF373BD10`.
 The installation was restarted without changing startup preferences.
+
+Local JSON persistence validation (2026-12-26): `cloud-settings-storage.runtime.cjs`
+checks desktop restart, role/settings restoration, removal of keys and profiles,
+queued saves, write errors, and refusing to overwrite unsupported JSON.
+`cargo test --lib cloud_ai::tests` covers actual file replacement and invalid
+payload preservation. TypeScript, the cloud runtime tests, and seven focused
+Playwright cases passed with installed Chrome, including desktop auto-save,
+restart restoration and persisted key/connection deletion.
+
+Chat selector validation (2026-12-26): TypeScript and cloud chat/settings runtime checks passed. Six focused Playwright cases passed with installed Chrome, including separate provider/model selection, sending with the changed model, local switching, and saved-model fallback after discovery failure.
+
+The local JSON update was built with `scripts/Build-App.ps1 -SkipDependencyInstall`
+and installed with `Install.ps1 -NoStartup`. All 84 installed payload files
+matched the manifest. App SHA-256:
+`A93870EDFAAA3CADAF21437039E68132495F3AD09E7DA045ABDC8FE72B75E3F3`.

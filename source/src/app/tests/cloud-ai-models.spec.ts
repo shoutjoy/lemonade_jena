@@ -16,7 +16,7 @@ test('AI Studio defaults and discovers all returned models after entering a key'
   await dialog.getByRole('button', { name: '연결 추가', exact: true }).click();
   const model = dialog.getByLabel('모델 ID', { exact: true });
   await expect(model).toHaveValue('gemini-3.5-flash-lite');
-  await dialog.getByLabel('API key · 현재 앱 세션').fill('test-only-key');
+  await dialog.getByLabel('API key · 로컬 JSON 저장').fill('test-only-key');
   const models = dialog.getByRole('combobox', { name: '연결 가능한 모델' });
   await expect(models).toBeEnabled();
   await expect(models.locator('option')).toHaveCount(3);
@@ -29,7 +29,7 @@ test('AI Studio defaults and discovers all returned models after entering a key'
   const saved = await page.evaluate(() => localStorage.getItem('jena_cloud_ai_settings_v1')!);
   expect(saved).toContain('gemini-other');
   expect(saved).not.toContain('test-only-key');
-  await dialog.getByRole('button', { name: '세션 키 지우기' }).click();
+  await dialog.getByRole('button', { name: '저장된 키 지우기' }).click();
   await expect(models).toBeDisabled();
   await expect(models.locator('option')).toHaveCount(1);
 });

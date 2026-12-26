@@ -110,6 +110,8 @@ async function nativeProject(page: Page, initialFiles: Record<string, string> = 
     host.__agentWrittenFiles = files;
     host.__TAURI_INTERNALS__ = {
       invoke: async (command: string, args: Record<string, any> = {}) => {
+        if (command === 'load_cloud_ai_settings') return { path: 'C:\\Test\\cloud-ai.json', data: null };
+        if (command === 'save_cloud_ai_settings') return;
         if (command === 'restore_project' || command === 'select_project') return { id: 'test-project', path: 'C:\\Agent Test Project' };
         if (command === 'list_project_files') return { files: Object.keys(files), directories: [], truncated: false };
         if (command === 'list_project_directory') {
@@ -813,6 +815,7 @@ test('Agent docks task commands on each side and keeps six independent tabs', as
   await expect(input).toHaveValue('탭 6의 독립 작업 명령');
   const position = work.getByRole('group', { name: '작업창 위치', exact: true });
   for (const side of ['왼쪽', '오른쪽', '하단']) {
+    if (await work.locator('#coding-agent-footer-settings').isHidden()) await work.getByRole('button', { name: '작업 설정', exact: true }).click();
     await position.getByRole('button', { name: side, exact: true }).click();
     await expect(input).toHaveValue('탭 6의 독립 작업 명령');
     const panel = (await work.boundingBox())!;
@@ -825,6 +828,7 @@ test('Agent docks task commands on each side and keeps six independent tabs', as
   await position.getByRole('button', { name: '오른쪽', exact: true }).click();
   await page.reload();
   await expect(work).toHaveAttribute('data-dock', 'right');
+  await work.getByRole('button', { name: '작업 설정', exact: true }).click();
   await expect(position.getByRole('button', { name: '오른쪽', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Explorer', exact: true }).click();
   await expect(editor).toBeHidden();
@@ -832,4 +836,35 @@ test('Agent docks task commands on each side and keeps six independent tabs', as
   await page.setViewportSize({ width: 700, height: 900 });
   await expect(input).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(700);
+});
+
+test('Agent keeps settings below commands and collapses them at the bottom of side docks', async ({ page }, testInfo) => {
+  await nativeProject(page, { 'main.ts': 'export {}' });
+  await mockModel(page);
+  await page.goto('/#/agent');
+  const work = page.getByRole('region', { name: 'Agent 작업', exact: true });
+  const toggle = work.getByRole('button', { name: '작업 설정', exact: true });
+  const settings = work.locator('#coding-agent-footer-settings');
+  const form = work.locator('.coding-agent__command-form');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect((await settings.boundingBox())!.y).toBeGreaterThanOrEqual((await form.boundingBox())!.y + (await form.boundingBox())!.height);
+  await work.getByLabel('작업 명령', { exact: true }).fill('설정 위치를 바꿔도 이 명령은 유지');
+  for (const side of ['왼쪽', '오른쪽']) {
+    if (await settings.isHidden()) await toggle.click();
+    await work.getByRole('group', { name: '작업창 위치' }).getByRole('button', { name: side, exact: true }).click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(settings).toBeHidden();
+    await expect(toggle).toBeInViewport();
+    const panel = (await work.boundingBox())!;
+    const button = (await toggle.boundingBox())!;
+    expect(panel.y + panel.height - button.y - button.height).toBeLessThan(25);
+    await expect(work.getByLabel('작업 명령', { exact: true })).toHaveValue('설정 위치를 바꿔도 이 명령은 유지');
+    await expect(work.getByRole('button', { name: '작업 실행', exact: true })).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath(`settings-footer-${side}.png`) });
+    await page.getByRole('navigation', { name: 'Agent 메뉴' }).getByRole('button', { name: '작업 모델', exact: true }).click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(work.getByLabel('작업 모델', { exact: true })).toBeFocused();
+    await toggle.click();
+    await expect(settings).toBeHidden();
+  }
 });
