@@ -403,13 +403,13 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
 
   return <section className="coding-agent" aria-label="코딩 에이전트">
     <nav className="coding-agent__menu" aria-label="Agent 메뉴" onKeyDown={event => { if (event.key === 'Escape' && settingsRef.current) { settingsRef.current.open = false; settingsRef.current.querySelector('summary')?.focus(); } }}>
-      <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>프로젝트</button>
+      <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace({ target: 'agent' })}>프로젝트</button>
       <button type="button" className="btn btn--ghost" disabled={!native} aria-expanded={terminalOpen} aria-controls="agent-terminal" title="터미널 표시/숨기기 (Ctrl+`)" onClick={toggleTerminal}>터미널 (Ctrl+`)</button>
       <button type="button" className="btn btn--ghost" disabled={!native || !project || terminalTabs.length >= 8} onClick={() => newTerminal(true)}>프로젝트 폴더 터미널</button>
       <button type="button" className="btn btn--ghost" disabled={!native || terminalTabs.length >= 8} onClick={() => newTerminal(false)}>새 터미널</button>
     <details ref={settingsRef} className="coding-agent__settings"><summary>편집 대상</summary><div className="coding-agent__menu-panel">
       <div className="coding-agent__actions coding-agent__target-actions">
-        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace()}>편집기 열기</button>
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ target: 'agent' })}>편집기 열기</button>
         <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => {
           const name = project && activeProjectFile(project);
           if (name) window.dispatchEvent(new Event(REQUEST_AGENT_FILE)); else setNotice('프로젝트 파일을 편집기에서 먼저 열어 주세요.');
@@ -419,7 +419,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <div className="coding-agent__target" aria-label="현재 작업 범위">
         <strong>{selection ? `선택 영역 · ${selection.name} · ${selection.startLine}~${selection.endLine}줄` : targetFile ? `지정 파일 · ${targetFile}` : '프로젝트 전체'} · {mode === 'edit' ? '구현·수정' : mode === 'review' ? '읽기 전용 검토' : '읽기 전용 계획'}</strong>
         {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('프로젝트 전체 범위로 전환했습니다.'); }}>대상 해제</button>}
-        {targetFile && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ projectFile: targetFile })}>대상 파일 열기</button>}
+        {targetFile && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ projectFile: targetFile, target: 'agent' })}>대상 파일 열기</button>}
       </div>
       {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><pre>{selectionPreview}</pre></details>}
     <section className="coding-agent__scope" aria-labelledby="coding-agent-scope-title">

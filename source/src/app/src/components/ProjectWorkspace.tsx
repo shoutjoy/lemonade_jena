@@ -41,12 +41,12 @@ export default function ProjectWorkspace({ disabled }: { disabled: boolean }) {
     return () => { active = false; window.removeEventListener(PROJECT_FILES_CHANGED, update); };
   }, [project]);
 
-  if (!window.__TAURI_INTERNALS__) return <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>코드 작업실 열기</button>;
+  if (!window.__TAURI_INTERNALS__) return <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace({ target: 'agent' })}>코드 작업실 열기</button>;
   return <details className="project-workspace">
     <summary>프로젝트 폴더{project ? ` · ${project.path}` : ' · 폴더에 앱 만들기·수정'}</summary>
     <p>폴더를 선택하면 AI와 Explorer가 같은 로컬 파일을 읽고 생성·수정합니다. 마지막 프로젝트는 앱을 다시 열 때 복원됩니다.</p>
     <div className="project-workspace__actions">
-      <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>코드 작업실 열기</button>
+      <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace({ target: 'agent' })}>코드 작업실 열기</button>
       <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => {
         if (!canDiscard()) return;
         void run(async () => { const chosen = await selectProject(); if (chosen) { reset(); setProject(chosen); } });

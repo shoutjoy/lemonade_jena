@@ -150,7 +150,7 @@ const server = http.createServer((req, res) => {
       } };
     });
     await dialog.getByRole('button', { name: '편집', exact: true }).click();
-    await dialog.getByRole('button', { name: '프로젝트 폴더 열기', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Chat 파일 폴더 열기', exact: true }).click();
     await dialog.locator('.code-workspace__file[title=".hidden.txt"]').waitFor();
     await dialog.locator('.code-workspace__file[title="image.bin"]').waitFor();
     const hiddenFile = dialog.locator('.code-workspace__file[title=".hidden.txt"]');

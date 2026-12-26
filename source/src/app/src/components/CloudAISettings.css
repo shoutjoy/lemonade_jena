@@ -9,4 +9,6 @@
 .cloud-ai-fields { display:grid; grid-template-columns:1fr 1fr; gap:16px; }.cloud-ai-roles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
 .cloud-ai-dialog fieldset { border:0; padding:20px 0 0; margin:0; min-width:0; }
 .cloud-ai-toolbar,.cloud-ai-dialog footer { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:12px 0; }.cloud-ai-toolbar select { width:auto; }.cloud-ai-dialog footer { justify-content:flex-end; }
+.cloud-ai-dialog .cloud-ai-key-link--configured { border-color:#22a875; box-shadow:0 0 0 1px #22a875,0 0 12px #22a87570,inset 0 0 8px #22a87518; }
+.cloud-ai-dialog .cloud-ai-key-link--configured:hover { border-color:#29c88b; box-shadow:0 0 0 1px #29c88b,0 0 16px #22a87590,inset 0 0 8px #22a87528; }
 @media(max-width:650px) { .cloud-ai-overlay { padding:8px; }.cloud-ai-dialog { padding:16px; }.cloud-ai-fields,.cloud-ai-roles { grid-template-columns:1fr; } }

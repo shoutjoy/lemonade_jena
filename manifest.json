@@ -1,446 +1,452 @@
-{
-  "name": "Lemonade Jena",
-  "version": "1.0.0",
-  "serverVersion": "2026.43.3.0",
-  "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
-  "agentRequestActions": [
-    "copy",
-    "retry",
-    "edit"
-  ],
-  "appFeatures": [
-    "compact-chat-document-tools",
-    "editor-multi-selection-ctrl-alt-k",
-    "accurate-generated-file-extensions",
-    "real-docx-export",
-    "hancom-hwp-hwpx-export",
-    "accurate-file-generation-skill",
-    "chat-response-token-stats",
-    "cloud-chat-live-streaming",
-    "cloud-connection-deduplication",
-    "integrated-agent-terminal",
-    "agent-terminal-ctrl-backtick",
-    "project-and-home-terminal-tabs",
-    "collapsible-agent-footer-settings",
-    "agent-task-tabs",
-    "movable-agent-task-dock",
-    "editor-changed-line-shading",
-    "indexeddb-editor-original-baseline",
-    "persistent-granular-editor-undo",
-    "editor-revision-recovery",
-    "persistent-agent-history",
-    "agent-history-search-reuse-delete",
-    "separated-agent-menu-task-layout",
-    "editor-find-replace",
-    "editor-line-move-duplicate",
-    "agent-local-menu",
-    "single-agent-model-settings",
-    "project-root-tree",
-    "cloud-ai-role-settings",
-    "cloud-provider-model-discovery",
-    "chat-provider-model-selectors",
-    "cloud-chat-context-budget",
-    "cloud-coding-agent",
-    "visible-plan-mode",
-    "local-json-cloud-settings",
-    "agent-adaptive-context",
-    "agent-length-retry",
-    "syntax-highlighted-editing",
-    "coding-agent-workspace",
-    "agent-file-scope",
-    "agent-ctrl-l-selection-edit",
-    "agent-selection-undo",
-    "agent-readonly-review-plan",
-    "agent-task-shortcuts",
-    "agent-log-export",
-    "agent-model-roundtrip-probe",
-    "approved-project-shell-tests",
-    "agent-command-cancellation",
-    "agent-file-change-review",
-    "ctrl-l-original-edit-agent",
-    "selection-agent-undo",
-    "selection-agent-no-new-files",
-    "designated-file-agent",
-    "document-answer-insert",
-    "live-document-input",
-    "file-location-context-menu",
-    "compressed-code-selection-ctrl-l",
-    "response-selection-replacement",
-    "complete-paged-folder-explorer",
-    "docked-project-explorer",
-    "remembered-local-project",
-    "live-project-refresh",
-    "editor-to-chat-file-context",
-    "code-workspace-tabs-editor",
-    "static-html-preview",
-    "markdown-pv-preview",
-    "desktop-mcp-install-connect",
-    "user-workflow-skills",
-    "focused-code-edit-skill",
-    "file-type-download-colors",
-    "project-folder-create-edit",
-    "ai-generated-download-files",
-    "code-file-download",
-    "conversation-code-zip-export",
-    "persistent-chat-history",
-    "markdown-export",
-    "chat-markdown-file-request",
-    "copy-conversation",
-    "chat-context-recovery",
-    "chat-generation-settings",
-    "independent-question-context-reset",
-    "question-actions",
-    "interrupted-answer-continuation",
-    "continuation-approval",
-    "auto-continuation",
-    "academic-search",
-    "web-search",
-    "google-scholar-launch",
-    "automatic-research-context",
-    "duckduckgo-search",
-    "flm-thinking-toggle",
-    "maximum-context-output",
-    "unlimited-generation-time",
-    "chat-writing-style",
-    "light-code-block-contrast",
-    "no-decorative-answer-emoji"
-  ],
-  "files": [
-    {
-      "path": "app\\lemonade-app.exe",
-      "sha256": "D448641EB7C35565B0158F28B700387313B7FAB762D11104DBEDE3627C753D59"
-    },
-    {
-      "path": "bin\\lemonade-app.cmd",
-      "sha256": "CD8319EBE4ABCB69E45E2EF1A29BD27293E002EC3D16E57AFE64941ECD927128"
-    },
-    {
-      "path": "bin\\lemonade.exe",
-      "sha256": "7E22DA88567A5971BCB6D7D6E2E89BABB6BD4119F913542F4E5C3DFF1B74BDDF"
-    },
-    {
-      "path": "bin\\LemonadeServer.exe",
-      "sha256": "038EDC19703900A7ADCB31837A4CDEDB198F576B69096422329EE5567DD4C2CB"
-    },
-    {
-      "path": "bin\\resources\\architecture_defaults.json",
-      "sha256": "B0839D59801FD6B4EB3CF7E5CC4FCC0F3000D361E5675063C6FADC8967E6A03C"
-    },
-    {
-      "path": "bin\\resources\\backend_versions.json",
-      "sha256": "F92C12F65FA1725EB06631762F0AB2453F4717FBE536B591380D9628B62D43EB"
-    },
-    {
-      "path": "bin\\resources\\bench_scenarios.json",
-      "sha256": "9EBB3F181C3E92F2A834A0544F85616DB9100C754650B7F2C071AEF146076774"
-    },
-    {
-      "path": "bin\\resources\\defaults.json",
-      "sha256": "0FACF8EDF97966E21D7C8197ECB0E2B0BA40A414EE29837E43460DF09B57AAE2"
-    },
-    {
-      "path": "bin\\resources\\docs\\api\\anthropic.md",
-      "sha256": "9B0EBDFB034B6A673AA50C809963117ADAF53DDB244943ACEC47B661283151F7"
-    },
-    {
-      "path": "bin\\resources\\docs\\api\\lemonade.md",
-      "sha256": "650FFAE282F7779D6F50BC8DAD6629319F558CB8D66D0253C5B6EF6D6A91CA4D"
-    },
-    {
-      "path": "bin\\resources\\docs\\api\\llamacpp.md",
-      "sha256": "3CA4A6A7C8EB1D1CD661B6AED4CC1D2A1E1DD73305E1A154DD99751254DA16DA"
-    },
-    {
-      "path": "bin\\resources\\docs\\api\\mcp.md",
-      "sha256": "7040D25A726FCB610004DE2547DF6254E9115BF557590A079A61EF14AB222B9D"
-    },
-    {
-      "path": "bin\\resources\\docs\\api\\ollama.md",
-      "sha256": "4EDA434CDC24DCD90F4E38D02F78022793D3336A2163294095C5DCEA319D1E2D"
-    },
-    {
-      "path": "bin\\resources\\docs\\api\\openai.md",
-      "sha256": "0460C1C8EDC5E8AA179BC4FBFFE347F31AC3FC0C23A23D0D9FFF5510B5DA13AC"
-    },
-    {
-      "path": "bin\\resources\\docs\\api\\README.md",
-      "sha256": "0FC63F3A7AA71E6A448E6D3E686492C18D2EA31C7454A435EBB53E4EE6C1E814"
-    },
-    {
-      "path": "bin\\resources\\server_models.json",
-      "sha256": "2B3CB7011C67A73863CDB44462FB0A091A94E5AA2C97D2DC1EE1AC991F04A009"
-    },
-    {
-      "path": "bin\\resources\\static\\favicon.ico",
-      "sha256": "84C98FF6A18935E6749854BCE8922A3DB66CB573199F467BEBF1DF1D0A511005"
-    },
-    {
-      "path": "bin\\resources\\static\\index.html",
-      "sha256": "0BF360BE0BB1E1CBF0EF154F532A8D76068E5E967E8306D8BBED947FDEDED8A7"
-    },
-    {
-      "path": "bin\\resources\\toolDefinitions.json",
-      "sha256": "E9FDFB5232760BB91C58DBECBDED972FF4CF402F4F073AFABF68BE9175B9E94B"
-    },
-    {
-      "path": "bin\\resources\\web-app\\e8c1dcaa6a1349969900.svg",
-      "sha256": "F31959C7E9ABE90BA4EFC457C1A68212227DA92FB420FDF3EA19291E31C56C90"
-    },
-    {
-      "path": "bin\\resources\\web-app\\favicon.ico",
-      "sha256": "84C98FF6A18935E6749854BCE8922A3DB66CB573199F467BEBF1DF1D0A511005"
-    },
-    {
-      "path": "bin\\resources\\web-app\\index.html",
-      "sha256": "FED8597AAAE6DE5C8E297E3C82243185DA58A98F909916DBFE1F6A5C083C6A45"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_AMS-Regular.ttf",
-      "sha256": "68534840BCFDD2BFFB6F0E8DEB48684DD01E7F04EA2813267577AFB906DE1D13"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_AMS-Regular.woff",
-      "sha256": "30DA91E84C893F875E252689FAEBDC590B2871145E8ADC7F9A9D4DBD8CE0B251"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_AMS-Regular.woff2",
-      "sha256": "0CDD387C9590A1A9F9794560022DBB59654A7D86F187AA0C81495AD42D3A7308"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Caligraphic-Bold.ttf",
-      "sha256": "07D8E303CE4FC12B4BB54F1004170DD190A1F3DB45D400FE68060DF3E0897268"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Caligraphic-Bold.woff",
-      "sha256": "1AE6BD7475590E97E7F145A89E09CCDE322F7A6BC0B91607B1C8B8EE28290FED"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Caligraphic-Bold.woff2",
-      "sha256": "DE7701E42CF1F4CF0B766C03FB27977207EEE2F4FD5D76FA82188406DA43EA4C"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Caligraphic-Regular.ttf",
-      "sha256": "ED0B74372FEEFCBB9C0666B2E210DA37B7E49FA7FBBF3EEB11DB5F693DACFBB7"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Caligraphic-Regular.woff",
-      "sha256": "3398DD02302557A793F2863F88E02D96CE10DF2ABFFA07C8E9FA90775116E65C"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Caligraphic-Regular.woff2",
-      "sha256": "5D53E70AD607C2352162DEC9E0923FB54ECDAFACCBF604CD8DCF7D00FACB989B"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Fraktur-Bold.ttf",
-      "sha256": "9163DF9C7122432E6495B4229FA9071CF9AE86A758AE5EFC4924EC2E1A6DBCE1"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Fraktur-Bold.woff",
-      "sha256": "9BE7CEB88004AB8AD124082246FBFCCA4091E36385D4EC6ED1DF67375DAD50FB"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Fraktur-Bold.woff2",
-      "sha256": "74444EFD593C005E3F4573B44524704C0AF0A937FE911CCA9E94068D0D140D3F"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Fraktur-Regular.ttf",
-      "sha256": "1E6F9579E90E2CAC37F8F60A597C436E075C114385652B7CBEB0DEC0421291B3"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Fraktur-Regular.woff",
-      "sha256": "5E28753BE717DAC97F559F49BC10BE9CF3C124DDCABDA6659D11CB68FEBC6463"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Fraktur-Regular.woff2",
-      "sha256": "51814D270D06FF0255DBA0799994FA4D8C84D11F09951D47595F4ABB1F3602DC"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Bold.ttf",
-      "sha256": "138AC28D1663B3037E9C5F52371FA5C63D8324F4A38D22CD573E6EA3A3FD0CF8"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Bold.woff",
-      "sha256": "C76C5D696297D51B9CB1639C7DA4334F0E7DEC81B42B11213B5E25EF671BB822"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Bold.woff2",
-      "sha256": "0F60D1B897938EC918C8CE073092411BAF9438F6739465693FF18B0F9D20B021"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-BoldItalic.ttf",
-      "sha256": "70EE1F64A20F2048C21940EF46D0144FD215BAA953CA69AFD1E31E98544F708F"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-BoldItalic.woff",
-      "sha256": "A6F7EC0D846AC7AD975ADB8959C37ED49B94ACBC4AE436DB9CE9E20287E4A64C"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-BoldItalic.woff2",
-      "sha256": "99CD42A3C072D918F2F44984A807CF7AA16E13545FD0875FC07C6C65F99E715B"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Italic.ttf",
-      "sha256": "0D85AE7CC30F23790A7F1A58C4A112FDCA8AAE769B6BA11429AF1D98B1B6CB3A"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Italic.woff",
-      "sha256": "F1D6EF86F3B11A528BD5185199BD2443ECB2B0DEAD96D88674B5A2C12BE24BDF"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Italic.woff2",
-      "sha256": "97479CA6CCE906ABC961ECAC96FAA5F9CA2E61B8E7670D475826BCDEE9A7C267"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Regular.ttf",
-      "sha256": "D0332F52868370FD83AE7FA46470F90C8F2EAB2FCF12BC4F88080B340C95A830"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Regular.woff",
-      "sha256": "C6368D87E8A1A3A5D337623D83D8DC4B868F242A9AD476237D6F8D1E0F168CDC"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Main-Regular.woff2",
-      "sha256": "C2342CD8B869E01752A9321DC17213FC40D4D04C79688C1D43F2CF316ABD7866"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Math-BoldItalic.ttf",
-      "sha256": "F9377AB0271CDA59AF24BCFFBD46A4D0C8A3572FFAFDBB38DE2AD5EA7B0D5EE5"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Math-BoldItalic.woff",
-      "sha256": "850C0AF5C2238497FEBAF5E461D880BF458C341F42F4F330F1B1AB5698B1998E"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Math-BoldItalic.woff2",
-      "sha256": "DC47344DBB6CB5B655C8460D561F4DF5F501B90C804AD3C6CEC65FE322351AB1"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Math-Italic.ttf",
-      "sha256": "08CE98E51B04D58945A301E639E02B6998AF29FDFD61A7B8AFDD07BBFC479D4A"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Math-Italic.woff",
-      "sha256": "8A8D244581371912B8F3F5A23E2437CB2A59CD9BCAEBB0346E722C05737A2571"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Math-Italic.woff2",
-      "sha256": "7AF58C5EC8F132A2DDDE9027C6D7814DECCE4D3B822A11192A42A20E2E973264"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Bold.ttf",
-      "sha256": "1ECE03F79F95277D57DC7F6B435A74E1379B0D46104A8530286B60FF49369EA0"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Bold.woff",
-      "sha256": "ECE03CFD83E22C212CDEF66FEB8442D25A083BEB988DB3F1883F3F9738D750BA"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Bold.woff2",
-      "sha256": "E99AE51144BF1232EFCC1BFE5ADD36262C6866B0FAAB24FA75740E1B98577A62"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Italic.ttf",
-      "sha256": "3931DD81FAED86BA021BB2BBDC36F5BED9A38D6B4F4077ACA59B265AA1B02083"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Italic.woff",
-      "sha256": "91EE67500CC0129AA0ACE3AC5C61FF1692102F0F31D02B69347FBA35DCB75BF2"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Italic.woff2",
-      "sha256": "00B26AC825E2095056396E0553B8AC26D3F8AD158C3826E28B4C45B385C4714A"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Regular.ttf",
-      "sha256": "F36EA897E19F4A2E571D1E900E4E3710E438DEB05A842486045BA0A3E616A4AD"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Regular.woff",
-      "sha256": "11E4DC8A6471FF6D6EE561D53D10FDE8F7489E798257FF449C5D37C197435605"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_SansSerif-Regular.woff2",
-      "sha256": "68E8C73EF42AFD3CCEC58BF0FBA302CCE448938E7FC020A5E31F8A952EEE1342"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Script-Regular.ttf",
-      "sha256": "1C67F068FEA8BB09BF099C088B1CF64BD27516A6E07F4684344873564BB66A67"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Script-Regular.woff",
-      "sha256": "D96CDF2B3BDD4D64A8FD5F74A4C467F123A8A73931CD435889F08FFAF9BF947A"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Script-Regular.woff2",
-      "sha256": "036D4E95149B69FF9BCC0CD55771EFEB25FFA3947293E69ACD78D5AC328C684B"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size1-Regular.ttf",
-      "sha256": "95B6D2F1A50173BFEDB8C63E1D1C99B10427D0A4DF4201CB44513B226951A22B"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size1-Regular.woff",
-      "sha256": "C943CC986384F59E86BEA5FD7DC50A9C4DFE567A7C05EB40D6790720DEAD97C9"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size1-Regular.woff2",
-      "sha256": "6B47C40166B6DBE21A5DFCA7718413F2147FD2399BE1BA605D8AD39CEDF25DFE"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size2-Regular.ttf",
-      "sha256": "A6B2099FB555C60E3A0DB3A08842EBF1D732C6EB4E4BF44913613BED4FC4E39B"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size2-Regular.woff",
-      "sha256": "2014C523C3210BCC166648C4D4CC57F05B747DF07A24277BF71C51E67DC79E3D"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size2-Regular.woff2",
-      "sha256": "D04C54219F9EAEC6D4D4FD42DFB28785975A4794D6B2FC71E566B9CD6DB842DD"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size3-Regular.ttf",
-      "sha256": "500E04D54F0D51666332C9D2089AA803BE22AA878ECA539E59FA53C6E522B082"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size3-Regular.woff",
-      "sha256": "6AB6B62E9B62DAE2C00DD90F791BD10950BE0ECC3490D7D6045F51C2E8FE0949"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size3-Regular.woff2",
-      "sha256": "73D591271B1604960CB10BB90FEE021670AF7297017E0E98480B332D11F51995"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size4-Regular.ttf",
-      "sha256": "C647367D1DD4E162468717D020E1FC0F1DC5C26EBFDFFBE55261713BF88C5877"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size4-Regular.woff",
-      "sha256": "99F9C6750B489C9462BF04900BD3F939DF9B829339DAAAAA99EF5495CDDDEA58"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Size4-Regular.woff2",
-      "sha256": "A4AF7D414440A1C1790825CFB700CF9CF43B0F2C4B04F0EBC523011AD9853EC0"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Typewriter-Regular.ttf",
-      "sha256": "F01F3E87D9C6A61C0C081CEB577ABD864EB00A612F7AC1620DD6915FAD2EF5AA"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Typewriter-Regular.woff",
-      "sha256": "E14FED02B1ABA7CE9F5AFD5844B5D0321B22351FEBC720E0DE8B8723527609F7"
-    },
-    {
-      "path": "bin\\resources\\web-app\\KaTeX_Typewriter-Regular.woff2",
-      "sha256": "71D517D67827787CFABDF186914CC3358EDA539E37931941F2B2FD4A21F68C0B"
-    },
-    {
-      "path": "bin\\resources\\web-app\\renderer.bundle.js",
-      "sha256": "6F093B2F2C09F883D14FCCE2C7B73B25C109215B6432AEDA9204672DC71F289F"
-    },
-    {
-      "path": "bin\\resources\\web-app\\renderer.bundle.js.LICENSE.txt",
-      "sha256": "CF9EA4B8A3A1EF7CCA10229D392AE06A9072F89AD57438F1808996ACBCED3AEB"
-    }
-  ]
+﻿{
+    "name":  "Lemonade Jena",
+    "version":  "1.0.0",
+    "serverVersion":  "2026.43.3.0",
+    "appSourceCommit":  "6b853e9fa43551a87af361ff109789c82dfbc6cd",
+    "agentRequestActions":  [
+                                "copy",
+                                "retry",
+                                "edit"
+                            ],
+    "appFeatures":  [
+                        "separate-chat-agent-workspaces",
+                        "dedicated-chat-output-folders",
+                        "chat-generated-file-previews",
+                        "remembered-chat-export-base",
+                        "approved-new-folder-export",
+                        "compact-chat-document-tools",
+                        "editor-multi-selection-ctrl-alt-k",
+                        "accurate-generated-file-extensions",
+                        "real-docx-export",
+                        "hancom-hwp-hwpx-export",
+                        "accurate-file-generation-skill",
+                        "chat-response-token-stats",
+                        "cloud-chat-live-streaming",
+                        "cloud-connection-deduplication",
+                        "integrated-agent-terminal",
+                        "agent-terminal-ctrl-backtick",
+                        "project-and-home-terminal-tabs",
+                        "collapsible-agent-footer-settings",
+                        "agent-task-tabs",
+                        "movable-agent-task-dock",
+                        "editor-changed-line-shading",
+                        "indexeddb-editor-original-baseline",
+                        "persistent-granular-editor-undo",
+                        "editor-revision-recovery",
+                        "persistent-agent-history",
+                        "agent-history-search-reuse-delete",
+                        "separated-agent-menu-task-layout",
+                        "editor-find-replace",
+                        "editor-line-move-duplicate",
+                        "agent-local-menu",
+                        "single-agent-model-settings",
+                        "project-root-tree",
+                        "cloud-ai-role-settings",
+                        "cloud-provider-model-discovery",
+                        "chat-provider-model-selectors",
+                        "cloud-chat-context-budget",
+                        "cloud-coding-agent",
+                        "visible-plan-mode",
+                        "local-json-cloud-settings",
+                        "agent-adaptive-context",
+                        "agent-length-retry",
+                        "syntax-highlighted-editing",
+                        "coding-agent-workspace",
+                        "agent-file-scope",
+                        "agent-ctrl-l-selection-edit",
+                        "agent-selection-undo",
+                        "agent-readonly-review-plan",
+                        "agent-task-shortcuts",
+                        "agent-log-export",
+                        "agent-model-roundtrip-probe",
+                        "approved-project-shell-tests",
+                        "agent-command-cancellation",
+                        "agent-file-change-review",
+                        "ctrl-l-original-edit-agent",
+                        "selection-agent-undo",
+                        "selection-agent-no-new-files",
+                        "designated-file-agent",
+                        "document-answer-insert",
+                        "live-document-input",
+                        "file-location-context-menu",
+                        "compressed-code-selection-ctrl-l",
+                        "response-selection-replacement",
+                        "complete-paged-folder-explorer",
+                        "docked-project-explorer",
+                        "remembered-local-project",
+                        "live-project-refresh",
+                        "editor-to-chat-file-context",
+                        "code-workspace-tabs-editor",
+                        "static-html-preview",
+                        "markdown-pv-preview",
+                        "desktop-mcp-install-connect",
+                        "user-workflow-skills",
+                        "focused-code-edit-skill",
+                        "file-type-download-colors",
+                        "project-folder-create-edit",
+                        "ai-generated-download-files",
+                        "code-file-download",
+                        "conversation-code-zip-export",
+                        "persistent-chat-history",
+                        "markdown-export",
+                        "chat-markdown-file-request",
+                        "copy-conversation",
+                        "chat-context-recovery",
+                        "chat-generation-settings",
+                        "independent-question-context-reset",
+                        "question-actions",
+                        "chat-message-queue",
+                        "interrupted-answer-continuation",
+                        "continuation-approval",
+                        "auto-continuation",
+                        "academic-search",
+                        "web-search",
+                        "google-scholar-launch",
+                        "automatic-research-context",
+                        "duckduckgo-search",
+                        "flm-thinking-toggle",
+                        "maximum-context-output",
+                        "unlimited-generation-time",
+                        "chat-writing-style",
+                        "light-code-block-contrast",
+                        "no-decorative-answer-emoji"
+                    ],
+    "files":  [
+                  {
+                      "path":  "app\\lemonade-app.exe",
+                      "sha256":  "5DD9E884FF6DCCC8D3D668BA93160FFA95D41E9CB67CB2828C43C931D52E8299"
+                  },
+                  {
+                      "path":  "bin\\lemonade.exe",
+                      "sha256":  "7E22DA88567A5971BCB6D7D6E2E89BABB6BD4119F913542F4E5C3DFF1B74BDDF"
+                  },
+                  {
+                      "path":  "bin\\lemonade-app.cmd",
+                      "sha256":  "CD8319EBE4ABCB69E45E2EF1A29BD27293E002EC3D16E57AFE64941ECD927128"
+                  },
+                  {
+                      "path":  "bin\\LemonadeServer.exe",
+                      "sha256":  "038EDC19703900A7ADCB31837A4CDEDB198F576B69096422329EE5567DD4C2CB"
+                  },
+                  {
+                      "path":  "bin\\resources\\architecture_defaults.json",
+                      "sha256":  "B0839D59801FD6B4EB3CF7E5CC4FCC0F3000D361E5675063C6FADC8967E6A03C"
+                  },
+                  {
+                      "path":  "bin\\resources\\backend_versions.json",
+                      "sha256":  "F92C12F65FA1725EB06631762F0AB2453F4717FBE536B591380D9628B62D43EB"
+                  },
+                  {
+                      "path":  "bin\\resources\\bench_scenarios.json",
+                      "sha256":  "9EBB3F181C3E92F2A834A0544F85616DB9100C754650B7F2C071AEF146076774"
+                  },
+                  {
+                      "path":  "bin\\resources\\defaults.json",
+                      "sha256":  "0FACF8EDF97966E21D7C8197ECB0E2B0BA40A414EE29837E43460DF09B57AAE2"
+                  },
+                  {
+                      "path":  "bin\\resources\\docs\\api\\anthropic.md",
+                      "sha256":  "9B0EBDFB034B6A673AA50C809963117ADAF53DDB244943ACEC47B661283151F7"
+                  },
+                  {
+                      "path":  "bin\\resources\\docs\\api\\lemonade.md",
+                      "sha256":  "650FFAE282F7779D6F50BC8DAD6629319F558CB8D66D0253C5B6EF6D6A91CA4D"
+                  },
+                  {
+                      "path":  "bin\\resources\\docs\\api\\llamacpp.md",
+                      "sha256":  "3CA4A6A7C8EB1D1CD661B6AED4CC1D2A1E1DD73305E1A154DD99751254DA16DA"
+                  },
+                  {
+                      "path":  "bin\\resources\\docs\\api\\mcp.md",
+                      "sha256":  "7040D25A726FCB610004DE2547DF6254E9115BF557590A079A61EF14AB222B9D"
+                  },
+                  {
+                      "path":  "bin\\resources\\docs\\api\\ollama.md",
+                      "sha256":  "4EDA434CDC24DCD90F4E38D02F78022793D3336A2163294095C5DCEA319D1E2D"
+                  },
+                  {
+                      "path":  "bin\\resources\\docs\\api\\openai.md",
+                      "sha256":  "0460C1C8EDC5E8AA179BC4FBFFE347F31AC3FC0C23A23D0D9FFF5510B5DA13AC"
+                  },
+                  {
+                      "path":  "bin\\resources\\docs\\api\\README.md",
+                      "sha256":  "0FC63F3A7AA71E6A448E6D3E686492C18D2EA31C7454A435EBB53E4EE6C1E814"
+                  },
+                  {
+                      "path":  "bin\\resources\\server_models.json",
+                      "sha256":  "2B3CB7011C67A73863CDB44462FB0A091A94E5AA2C97D2DC1EE1AC991F04A009"
+                  },
+                  {
+                      "path":  "bin\\resources\\static\\favicon.ico",
+                      "sha256":  "84C98FF6A18935E6749854BCE8922A3DB66CB573199F467BEBF1DF1D0A511005"
+                  },
+                  {
+                      "path":  "bin\\resources\\static\\index.html",
+                      "sha256":  "0BF360BE0BB1E1CBF0EF154F532A8D76068E5E967E8306D8BBED947FDEDED8A7"
+                  },
+                  {
+                      "path":  "bin\\resources\\toolDefinitions.json",
+                      "sha256":  "E9FDFB5232760BB91C58DBECBDED972FF4CF402F4F073AFABF68BE9175B9E94B"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\e8c1dcaa6a1349969900.svg",
+                      "sha256":  "F31959C7E9ABE90BA4EFC457C1A68212227DA92FB420FDF3EA19291E31C56C90"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\favicon.ico",
+                      "sha256":  "84C98FF6A18935E6749854BCE8922A3DB66CB573199F467BEBF1DF1D0A511005"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\index.html",
+                      "sha256":  "FED8597AAAE6DE5C8E297E3C82243185DA58A98F909916DBFE1F6A5C083C6A45"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_AMS-Regular.ttf",
+                      "sha256":  "68534840BCFDD2BFFB6F0E8DEB48684DD01E7F04EA2813267577AFB906DE1D13"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_AMS-Regular.woff",
+                      "sha256":  "30DA91E84C893F875E252689FAEBDC590B2871145E8ADC7F9A9D4DBD8CE0B251"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_AMS-Regular.woff2",
+                      "sha256":  "0CDD387C9590A1A9F9794560022DBB59654A7D86F187AA0C81495AD42D3A7308"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Caligraphic-Bold.ttf",
+                      "sha256":  "07D8E303CE4FC12B4BB54F1004170DD190A1F3DB45D400FE68060DF3E0897268"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Caligraphic-Bold.woff",
+                      "sha256":  "1AE6BD7475590E97E7F145A89E09CCDE322F7A6BC0B91607B1C8B8EE28290FED"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Caligraphic-Bold.woff2",
+                      "sha256":  "DE7701E42CF1F4CF0B766C03FB27977207EEE2F4FD5D76FA82188406DA43EA4C"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Caligraphic-Regular.ttf",
+                      "sha256":  "ED0B74372FEEFCBB9C0666B2E210DA37B7E49FA7FBBF3EEB11DB5F693DACFBB7"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Caligraphic-Regular.woff",
+                      "sha256":  "3398DD02302557A793F2863F88E02D96CE10DF2ABFFA07C8E9FA90775116E65C"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Caligraphic-Regular.woff2",
+                      "sha256":  "5D53E70AD607C2352162DEC9E0923FB54ECDAFACCBF604CD8DCF7D00FACB989B"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Fraktur-Bold.ttf",
+                      "sha256":  "9163DF9C7122432E6495B4229FA9071CF9AE86A758AE5EFC4924EC2E1A6DBCE1"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Fraktur-Bold.woff",
+                      "sha256":  "9BE7CEB88004AB8AD124082246FBFCCA4091E36385D4EC6ED1DF67375DAD50FB"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Fraktur-Bold.woff2",
+                      "sha256":  "74444EFD593C005E3F4573B44524704C0AF0A937FE911CCA9E94068D0D140D3F"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Fraktur-Regular.ttf",
+                      "sha256":  "1E6F9579E90E2CAC37F8F60A597C436E075C114385652B7CBEB0DEC0421291B3"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Fraktur-Regular.woff",
+                      "sha256":  "5E28753BE717DAC97F559F49BC10BE9CF3C124DDCABDA6659D11CB68FEBC6463"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Fraktur-Regular.woff2",
+                      "sha256":  "51814D270D06FF0255DBA0799994FA4D8C84D11F09951D47595F4ABB1F3602DC"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Bold.ttf",
+                      "sha256":  "138AC28D1663B3037E9C5F52371FA5C63D8324F4A38D22CD573E6EA3A3FD0CF8"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Bold.woff",
+                      "sha256":  "C76C5D696297D51B9CB1639C7DA4334F0E7DEC81B42B11213B5E25EF671BB822"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Bold.woff2",
+                      "sha256":  "0F60D1B897938EC918C8CE073092411BAF9438F6739465693FF18B0F9D20B021"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-BoldItalic.ttf",
+                      "sha256":  "70EE1F64A20F2048C21940EF46D0144FD215BAA953CA69AFD1E31E98544F708F"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-BoldItalic.woff",
+                      "sha256":  "A6F7EC0D846AC7AD975ADB8959C37ED49B94ACBC4AE436DB9CE9E20287E4A64C"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-BoldItalic.woff2",
+                      "sha256":  "99CD42A3C072D918F2F44984A807CF7AA16E13545FD0875FC07C6C65F99E715B"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Italic.ttf",
+                      "sha256":  "0D85AE7CC30F23790A7F1A58C4A112FDCA8AAE769B6BA11429AF1D98B1B6CB3A"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Italic.woff",
+                      "sha256":  "F1D6EF86F3B11A528BD5185199BD2443ECB2B0DEAD96D88674B5A2C12BE24BDF"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Italic.woff2",
+                      "sha256":  "97479CA6CCE906ABC961ECAC96FAA5F9CA2E61B8E7670D475826BCDEE9A7C267"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Regular.ttf",
+                      "sha256":  "D0332F52868370FD83AE7FA46470F90C8F2EAB2FCF12BC4F88080B340C95A830"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Regular.woff",
+                      "sha256":  "C6368D87E8A1A3A5D337623D83D8DC4B868F242A9AD476237D6F8D1E0F168CDC"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Main-Regular.woff2",
+                      "sha256":  "C2342CD8B869E01752A9321DC17213FC40D4D04C79688C1D43F2CF316ABD7866"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Math-BoldItalic.ttf",
+                      "sha256":  "F9377AB0271CDA59AF24BCFFBD46A4D0C8A3572FFAFDBB38DE2AD5EA7B0D5EE5"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Math-BoldItalic.woff",
+                      "sha256":  "850C0AF5C2238497FEBAF5E461D880BF458C341F42F4F330F1B1AB5698B1998E"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Math-BoldItalic.woff2",
+                      "sha256":  "DC47344DBB6CB5B655C8460D561F4DF5F501B90C804AD3C6CEC65FE322351AB1"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Math-Italic.ttf",
+                      "sha256":  "08CE98E51B04D58945A301E639E02B6998AF29FDFD61A7B8AFDD07BBFC479D4A"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Math-Italic.woff",
+                      "sha256":  "8A8D244581371912B8F3F5A23E2437CB2A59CD9BCAEBB0346E722C05737A2571"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Math-Italic.woff2",
+                      "sha256":  "7AF58C5EC8F132A2DDDE9027C6D7814DECCE4D3B822A11192A42A20E2E973264"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Bold.ttf",
+                      "sha256":  "1ECE03F79F95277D57DC7F6B435A74E1379B0D46104A8530286B60FF49369EA0"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Bold.woff",
+                      "sha256":  "ECE03CFD83E22C212CDEF66FEB8442D25A083BEB988DB3F1883F3F9738D750BA"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Bold.woff2",
+                      "sha256":  "E99AE51144BF1232EFCC1BFE5ADD36262C6866B0FAAB24FA75740E1B98577A62"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Italic.ttf",
+                      "sha256":  "3931DD81FAED86BA021BB2BBDC36F5BED9A38D6B4F4077ACA59B265AA1B02083"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Italic.woff",
+                      "sha256":  "91EE67500CC0129AA0ACE3AC5C61FF1692102F0F31D02B69347FBA35DCB75BF2"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Italic.woff2",
+                      "sha256":  "00B26AC825E2095056396E0553B8AC26D3F8AD158C3826E28B4C45B385C4714A"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Regular.ttf",
+                      "sha256":  "F36EA897E19F4A2E571D1E900E4E3710E438DEB05A842486045BA0A3E616A4AD"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Regular.woff",
+                      "sha256":  "11E4DC8A6471FF6D6EE561D53D10FDE8F7489E798257FF449C5D37C197435605"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_SansSerif-Regular.woff2",
+                      "sha256":  "68E8C73EF42AFD3CCEC58BF0FBA302CCE448938E7FC020A5E31F8A952EEE1342"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Script-Regular.ttf",
+                      "sha256":  "1C67F068FEA8BB09BF099C088B1CF64BD27516A6E07F4684344873564BB66A67"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Script-Regular.woff",
+                      "sha256":  "D96CDF2B3BDD4D64A8FD5F74A4C467F123A8A73931CD435889F08FFAF9BF947A"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Script-Regular.woff2",
+                      "sha256":  "036D4E95149B69FF9BCC0CD55771EFEB25FFA3947293E69ACD78D5AC328C684B"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size1-Regular.ttf",
+                      "sha256":  "95B6D2F1A50173BFEDB8C63E1D1C99B10427D0A4DF4201CB44513B226951A22B"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size1-Regular.woff",
+                      "sha256":  "C943CC986384F59E86BEA5FD7DC50A9C4DFE567A7C05EB40D6790720DEAD97C9"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size1-Regular.woff2",
+                      "sha256":  "6B47C40166B6DBE21A5DFCA7718413F2147FD2399BE1BA605D8AD39CEDF25DFE"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size2-Regular.ttf",
+                      "sha256":  "A6B2099FB555C60E3A0DB3A08842EBF1D732C6EB4E4BF44913613BED4FC4E39B"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size2-Regular.woff",
+                      "sha256":  "2014C523C3210BCC166648C4D4CC57F05B747DF07A24277BF71C51E67DC79E3D"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size2-Regular.woff2",
+                      "sha256":  "D04C54219F9EAEC6D4D4FD42DFB28785975A4794D6B2FC71E566B9CD6DB842DD"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size3-Regular.ttf",
+                      "sha256":  "500E04D54F0D51666332C9D2089AA803BE22AA878ECA539E59FA53C6E522B082"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size3-Regular.woff",
+                      "sha256":  "6AB6B62E9B62DAE2C00DD90F791BD10950BE0ECC3490D7D6045F51C2E8FE0949"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size3-Regular.woff2",
+                      "sha256":  "73D591271B1604960CB10BB90FEE021670AF7297017E0E98480B332D11F51995"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size4-Regular.ttf",
+                      "sha256":  "C647367D1DD4E162468717D020E1FC0F1DC5C26EBFDFFBE55261713BF88C5877"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size4-Regular.woff",
+                      "sha256":  "99F9C6750B489C9462BF04900BD3F939DF9B829339DAAAAA99EF5495CDDDEA58"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Size4-Regular.woff2",
+                      "sha256":  "A4AF7D414440A1C1790825CFB700CF9CF43B0F2C4B04F0EBC523011AD9853EC0"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Typewriter-Regular.ttf",
+                      "sha256":  "F01F3E87D9C6A61C0C081CEB577ABD864EB00A612F7AC1620DD6915FAD2EF5AA"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Typewriter-Regular.woff",
+                      "sha256":  "E14FED02B1ABA7CE9F5AFD5844B5D0321B22351FEBC720E0DE8B8723527609F7"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\KaTeX_Typewriter-Regular.woff2",
+                      "sha256":  "71D517D67827787CFABDF186914CC3358EDA539E37931941F2B2FD4A21F68C0B"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\renderer.bundle.js",
+                      "sha256":  "6F093B2F2C09F883D14FCCE2C7B73B25C109215B6432AEDA9204672DC71F289F"
+                  },
+                  {
+                      "path":  "bin\\resources\\web-app\\renderer.bundle.js.LICENSE.txt",
+                      "sha256":  "CF9EA4B8A3A1EF7CCA10229D392AE06A9072F89AD57438F1808996ACBCED3AEB"
+                  }
+              ]
 }

@@ -47,6 +47,9 @@ test('Desktop saves connected keys and settings to JSON and restores them before
   });
   await page.goto('/');
   const dialog = await addGroq(page);
+  const groqKeyPage = dialog.getByRole('button', { name: 'Groq API 키 ↗', exact: true });
+  await expect(groqKeyPage).toHaveClass(/cloud-ai-key-link--configured/);
+  await expect(dialog.getByRole('button', { name: 'OpenAI API 키 ↗', exact: true })).not.toHaveClass(/cloud-ai-key-link--configured/);
   await dialog.getByLabel('API key · 로컬 JSON 저장').fill('desktop-auto-save-key');
   await expect(dialog.getByRole('status').filter({ hasText: '연결 확인 후' })).toBeVisible();
   const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-cloud-json')!));
@@ -54,9 +57,11 @@ test('Desktop saves connected keys and settings to JSON and restores them before
   await page.reload();
   await page.getByRole('button', { name: 'Cloud AI setting', exact: true }).first().click();
   await expect(dialog.getByLabel('API key · 로컬 JSON 저장')).toHaveValue('desktop-auto-save-key');
+  await expect(groqKeyPage).toHaveClass(/cloud-ai-key-link--configured/);
   await expect(dialog.getByLabel('컨텍스트 한도 · tokens')).toHaveValue('65536');
   await dialog.getByRole('button', { name: '저장된 키 지우기', exact: true }).click();
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-cloud-json')!).apiKeys)).toEqual({});
+  await expect(groqKeyPage).not.toHaveClass(/cloud-ai-key-link--configured/);
   await dialog.getByRole('button', { name: '연결 삭제', exact: true }).click();
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-cloud-json')!).settings.profiles)).toEqual([]);
 });

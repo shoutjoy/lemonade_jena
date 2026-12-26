@@ -44,3 +44,17 @@ The web smoke test uses an isolated browser profile and fixture conversation, do
 Build the distributable through `scripts/Build-App.ps1`, which also refreshes `payload/app/lemonade-app.exe` and the manifest. The workflow skill is `source/skills/accurate-file-generation/SKILL.md`; its matching preset is available in the app's skills panel. Merely adding a skill preset does not enable it or change the user's installed skills.
 
 Hancom API references: [GetTextFile](https://developer.hancom.com/webhwp/devguide/hwpctrl/methods/gettextfile), [automation SetTextFile discussion](https://forum.developer.hancom.com/t/settextfile-chwpobject/940). The successful HWP claim above comes from the local Hancom automation test, not from the web API documentation.
+
+## Chat preview and approved folder export
+
+Generated code and document source text appear in expandable previews below the answer. A single file opens its preview by default. The editor and download actions remain available. Successful project writes and edits also attach the complete saved contents to the tool result so the chat can display them. Older successful `write_project_files` records are recovered from structured `rawArgs` when available; failed or incomplete records do not produce a preview.
+
+Desktop chat folder exports use a separate remembered `chat_export_folder.json` setting. The first selection opens the native folder picker at Downloads (Documents fallback), and the user can choose another location or change it later. Opening the save panel, selecting a location or cancelling does not create a folder or write generated files. The explicit create/save approval button creates one new child folder and writes files there. Existing folder names fail, and the Agent project and remembered export base remain unchanged; the saved folder becomes the Chat selection only. If writing fails after folder creation, the UI reports the folder path and warns that some files may have been saved.
+
+`node scripts/chat-file-preview-native-smoke.cjs` checks previews of legacy saved tool calls and the selection, cancellation and approval flow in an isolated native WebView profile with mocked export commands. Rust project tests cover actual child creation, path validation, duplicate-folder refusal and base persistence.
+
+## Chat and Agent workspaces
+
+Chat and Agent use independent project selections, active files, editor instances, open tabs and recovery histories. The existing `project_workspace.json` remains the Agent setting; Chat uses `chat_workspace.json`. Selecting, disconnecting or restoring either space does not change the other. Chat tool calls receive only the Chat selection; Agent tasks and terminal sessions retain the Agent project.
+
+Approved Chat exports create `<selected base>/Lemonade Chat/<new folder>/...`. The export base remains remembered separately, and a successfully saved output folder becomes the current Chat folder only. The native host rejects a Chat folder that is the same as, above or below the Agent folder. Agent selection also excludes the remembered `Lemonade Chat` output container so earlier exports remain separate when new Chat folders are created. Existing user files are not moved.

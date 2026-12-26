@@ -1075,7 +1075,7 @@ const App: React.FC = () => {
               <span className="nav-label">{t(label)}</span>
             </button>
           ))}
-          <button type="button" aria-label="Explorer" aria-controls="code-workspace-panel" title="프로젝트 Explorer 열기·접기" onClick={() => { if (view === 'chat' || view === 'agent') openCodeWorkspace({ toggle: true }); else { setView('chat'); openCodeWorkspace(); } }}><Icon name="file" size={14} /><span className="nav-label">Explorer</span></button>
+          <button type="button" aria-label="Explorer" aria-controls={`code-workspace-panel-${view === 'agent' ? 'agent' : 'chat'}`} title="프로젝트 Explorer 열기·접기" onClick={() => { if (view === 'chat' || view === 'agent') openCodeWorkspace({ toggle: true, target: view === 'agent' ? 'agent' : 'chat' }); else { setView('chat'); openCodeWorkspace({ target: 'chat' }); } }}><Icon name="file" size={14} /><span className="nav-label">Explorer</span></button>
           <button type="button" className={cloudSettingsOpen ? 'is-active' : ''} aria-label="Cloud AI setting" aria-haspopup="dialog" onClick={() => setCloudSettingsOpen(true)}><Icon name="settings" size={14} /><span className="nav-label">Cloud AI setting</span></button>
         </nav>
 
@@ -1270,7 +1270,8 @@ const App: React.FC = () => {
       )}
 
       <div className={`coding-shell${view === 'agent' ? ' coding-shell--agent' : ''}`}>
-      <CodeWorkspace key={clientDataResetNonce} disabled={agentBusy} visible={view === 'chat' || view === 'agent'} assistantTarget={view === 'agent' ? 'agent' : 'chat'} />
+      <CodeWorkspace key={`chat-${clientDataResetNonce}`} disabled={false} visible={view === 'chat'} assistantTarget="chat" />
+      <CodeWorkspace key={`agent-${clientDataResetNonce}`} disabled={agentBusy} visible={view === 'agent'} assistantTarget="agent" />
       <main id="main-content" tabIndex={-1} className="view-container">
         {mountedViewsRef.current.has('chat') && (
           <div className="view-slot" hidden={view !== 'chat'}>

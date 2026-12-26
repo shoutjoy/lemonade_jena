@@ -4,7 +4,7 @@ export const OPEN_CODE_WORKSPACE = 'lemonade:open-code-workspace';
 export const PROJECT_FILE_DISCUSSION = 'lemonade:project-file-discussion';
 export const AGENT_FILE_TARGET = 'lemonade:agent-file-target';
 export const REQUEST_AGENT_FILE = 'lemonade:request-agent-file';
-export interface OpenCodeRequest { files?: GeneratedFile[]; projectFile?: string; toggle?: boolean; newDocument?: boolean }
+export interface OpenCodeRequest { target?: 'chat' | 'agent'; files?: GeneratedFile[]; projectFile?: string; toggle?: boolean; newDocument?: boolean }
 export function openCodeWorkspace(request: OpenCodeRequest = {}) {
   window.dispatchEvent(new CustomEvent(OPEN_CODE_WORKSPACE, { detail: request }));
 }

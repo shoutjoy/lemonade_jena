@@ -51,7 +51,8 @@ function FileTree({ paths, directories, onOpen, disabled, active }: { paths: str
 }
 
 export default function CodeWorkspace({ disabled, visible = true, assistantTarget = 'chat' }: { disabled: boolean; visible?: boolean; assistantTarget?: 'chat' | 'agent' }) {
-  const project = useProject();
+  const project = useProject(assistantTarget);
+  const scopeLabel = assistantTarget === 'chat' ? 'Chat 파일' : 'Agent 작업';
   const [pathTarget, setPathTarget] = useState<FilePathTarget | null>(null);
   const closePathMenu = React.useCallback(() => setPathTarget(null), []);
   const [open, setOpen] = useState(false);
@@ -117,7 +118,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
       } else if (!loadingHistory.current.has(file.id)) {
         loadingHistory.current.add(file.id);
         // Project paths survive reconnects. Imported files get isolated identities to avoid same-name collisions.
-        const key = file.project ? `project:${file.project.path.toLowerCase()}:${file.name.toLowerCase()}` : `document:${crypto.randomUUID()}`;
+        const key = file.project ? `${assistantTarget === 'chat' ? 'chat:' : ''}project:${file.project.path.toLowerCase()}:${file.name.toLowerCase()}` : `${assistantTarget}:document:${crypto.randomUUID()}`;
         void readHistory(key).then(previous => {
           const current = tabsRef.current.find(tab => tab.id === file.id);
           if (!current) return;
@@ -263,6 +264,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   useEffect(() => {
     const edit = (event: Event) => {
       const request = (event as CustomEvent<DocumentEdit>).detail;
+      if (assistantTarget !== 'chat') return;
       try {
         if (request.action === 'end') {
           streams.current.delete(request.id!);
@@ -319,9 +321,9 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   }, [open, visible, tab, busy, disabled]);
 
   useEffect(() => {
-    void restoreRememberedProject().then(restored => { if (restored) setOpen(true); }).catch(error => { setStatus(String(error)); });
+    void restoreRememberedProject(assistantTarget).then(restored => { if (restored) setOpen(true); }).catch(error => { setStatus(String(error)); });
   }, []);
-  useEffect(() => { if (tab?.project && canWriteProject) setActiveProjectFile(tab.project.id, tab.name); else setActiveProjectFile(null); }, [tab?.id, project]);
+  useEffect(() => { if (tab?.project && canWriteProject) setActiveProjectFile(tab.project.id, tab.name, assistantTarget); else setActiveProjectFile(null, '', assistantTarget); }, [tab?.id, project]);
 
   const copyContent = async (selectionOnly = false) => {
     if (!tab) return;
@@ -387,7 +389,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     if (!tab || !canWriteProject || !project) throw new Error('프로젝트 파일을 편집기에서 먼저 열어 주세요.');
     if (dirty(tab)) await save();
     window.dispatchEvent(new CustomEvent(assistantTarget === 'agent' ? AGENT_FILE_TARGET : PROJECT_FILE_DISCUSSION, { detail: { name: tab.name, projectId: project.id } }));
-    setStatus(`에이전트 수정 파일로 지정했습니다. 오른쪽 ${assistantTarget === 'agent' ? 'Agent' : '채팅'}에 요청하면 이 파일에 저장합니다.`);
+    setStatus(`${scopeLabel} 수정 파일로 지정했습니다. 오른쪽 ${assistantTarget === 'agent' ? 'Agent' : '채팅'}에 요청하면 이 파일에 저장합니다.`);
   };
   useEffect(() => {
     const request = () => { if (visible && assistantTarget === 'agent' && !locked) void run(designateFile); };
@@ -443,6 +445,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   useEffect(() => {
     const replace = (event: Event) => {
       const { selection, content, complete, agent, action, nextSelection, undoId } = (event as CustomEvent<CodeReplacement>).detail;
+      if (!selectionTargets.current.has(selection.id) && !selectionUndo.current.has(undoId || selection.id)) return;
       if (action === 'undo') {
         const edit = selectionUndo.current.get(selection.id);
         const file = edit && tabsRef.current.find(file => file.id === edit.target.tabId);
@@ -491,6 +494,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   useEffect(() => {
     const onOpen = (event: Event) => {
       const request = (event as CustomEvent<OpenCodeRequest>).detail || {};
+      if (request.target ? request.target !== assistantTarget : !visible) return;
       if (request.toggle) { setOpen(current => !current); return; }
       setOpen(true); setStatus(''); setMode('code');
       if (request.newDocument) {
@@ -505,7 +509,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     };
     window.addEventListener(OPEN_CODE_WORKSPACE, onOpen);
     return () => window.removeEventListener(OPEN_CODE_WORKSPACE, onOpen);
-  }, [project]);
+  }, [project, visible]);
   useEffect(() => {
     if (!open || !visible || !project) return;
     let active = true;
@@ -591,7 +595,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     event.preventDefault(); event.stopPropagation();
     const rect = element.getBoundingClientRect();
     setPathTarget({ path: element.dataset.copyPath, relative: element.dataset.relativePath === 'true', x: event.clientX || rect.left, y: event.clientY || rect.bottom, element });
-  }} id="code-workspace-panel" role="region" hidden={!open || !visible} className={`code-workspace code-workspace--docked${explorerOpen ? '' : ' is-explorer-collapsed'}${editorOpen ? '' : ' is-editor-collapsed'}`} aria-label="코드 작업실" style={{ flexBasis: editorOpen ? `${width}%` : explorerOpen ? '260px' : '64px' }} onKeyDown={event => {
+  }} id={`code-workspace-panel-${assistantTarget}`} role="region" hidden={!open || !visible} className={`code-workspace code-workspace--docked${explorerOpen ? '' : ' is-explorer-collapsed'}${editorOpen ? '' : ' is-editor-collapsed'}`} aria-label="코드 작업실" style={{ flexBasis: editorOpen ? `${width}%` : explorerOpen ? '260px' : '64px' }} onKeyDown={event => {
     if (event.nativeEvent.isComposing) return;
     if (event.ctrlKey && event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && tab && !(event.target instanceof HTMLInputElement)) {
       event.preventDefault(); event.stopPropagation(); selectAllOccurrences(); return;
@@ -607,7 +611,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); if (!locked) inputRef.current?.click(); }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'w') { event.preventDefault(); if (tab && !locked) closeTab(tab); }
   }}>
-    <header><div><strong>Explorer · 코드 작업실</strong><small data-copy-path={project?.path} tabIndex={project ? 0 : undefined} title={project?.path}>{project?.path || '생성 파일 · 로컬 문서'}</small></div><button type="button" className="btn btn--ghost" onClick={() => setOpen(false)} aria-label="코드 작업실 닫기">닫기</button></header>
+    <header><div><strong>{scopeLabel} · Explorer</strong><small data-copy-path={project?.path} tabIndex={project ? 0 : undefined} title={project?.path}>{project?.path || (assistantTarget === 'chat' ? 'Chat에서 생성한 파일 · Agent 폴더와 별도' : 'Agent 작업 폴더를 선택하세요')}</small></div><button type="button" className="btn btn--ghost" onClick={() => setOpen(false)} aria-label="코드 작업실 닫기">닫기</button></header>
     <div className="code-workspace__dock-controls">
       <button type="button" className="btn btn--ghost" aria-expanded={explorerOpen} onClick={() => { if (explorerOpen && !editorOpen) setEditorOpen(true); setExplorerOpen(current => !current); }}>{explorerOpen ? 'Explorer 접기' : 'Explorer 펼치기'}</button>
       <button type="button" className="btn btn--ghost" aria-expanded={editorOpen} onClick={() => { if (editorOpen && !explorerOpen) setExplorerOpen(true); setEditorOpen(current => !current); }}>{editorOpen ? '편집기 접기' : '편집기 펼치기'}</button>
@@ -617,15 +621,15 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
         <div className="code-workspace__section-title">탐색기</div>
         <button type="button" className="btn btn--ghost" title="현재 펼쳐진 Explorer의 파일·폴더 경로를 표시 순서대로 복사합니다. 접힌 폴더 내부와 아직 불러오지 않은 항목은 제외합니다." onClick={() => void copyExplorer()}>Explorer 목록 복사</button>
         {native && <div className="code-workspace__project-actions">
-          <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { const chosen = await selectProject(); if (chosen) { setProject(chosen); setStatus('로컬 프로젝트 폴더를 연결했습니다. 파일을 선택해 바로 수정하세요.'); } })}>프로젝트 폴더 열기</button>
-          {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(disconnectProject)}>프로젝트 연결 해제</button>}
+          <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { const chosen = await selectProject(assistantTarget); if (chosen) { setProject(chosen, assistantTarget); setStatus(`${scopeLabel} 폴더를 연결했습니다. 다른 작업 공간의 폴더는 변경되지 않습니다.`); } })}>{scopeLabel} 폴더 열기</button>
+          {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(() => disconnectProject(assistantTarget))}>{scopeLabel} 폴더 연결 해제</button>}
         </div>}
         <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => inputRef.current?.click()}>내 파일 열기</button>
-        <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setBackups(await listHistories()); })}>보관된 편집 복구</button>
+        <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setBackups((await listHistories()).filter(saved => assistantTarget === 'chat' ? saved.key.startsWith('chat:') || saved.key.startsWith('document:') : saved.key.startsWith('agent:') || saved.key.startsWith('project:'))); })}>보관된 편집 복구</button>
         {backups && <div className="code-workspace__backups"><button type="button" className="btn btn--ghost" onClick={() => setBackups(null)}>복구 목록 닫기</button>{backups.length === 0 && <p>보관된 이력이 없습니다.</p>}{backups.map(saved => <button key={saved.key} type="button" className="code-workspace__file" disabled={locked} title={saved.key} onClick={() => {
           addTab({ name: saved.name, content: saved.content }, 'generated', undefined, true, ++nextGroup);
           const created = tabsRef.current.at(-1)!;
-          persistHistory(created.id, { ...saved, key: `document:${crypto.randomUUID()}` });
+          persistHistory(created.id, { ...saved, key: `${assistantTarget}:document:${crypto.randomUUID()}` });
           setMode('edit'); setBackups(null); setStatus('보관 내용을 별도 탭으로 복구했습니다. 저장 위치를 선택해 저장하세요.');
         }}>{saved.name} · {new Date(saved.updated).toLocaleString()}</button>)}</div>}
         <input hidden type="file" multiple ref={inputRef} onChange={event => {
@@ -643,7 +647,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             setMode('code');
           });
         }} />
-        {project ? <ProjectFileTree key={project.id} project={project} disabled={locked} visible={open && visible && explorerOpen} active={canWriteProject ? tab?.name : undefined} onError={setStatus} onOpen={name => void run(() => readProject(name, project))} /> : <><p>로컬 프로젝트 폴더를 열면 원래 파일을 직접 수정·저장합니다.</p>{tabs.length > 0 && <FileTree paths={[...new Set(tabs.map(file => file.name))]} directories={[]} disabled={locked} active={tab?.name} onOpen={name => { const file = [...tabs].reverse().find(file => file.name === name); if (file) { setActiveId(file.id); setEditorOpen(true); setMode('edit'); } }} />}</>}
+        {project ? <ProjectFileTree key={project.id} project={project} disabled={locked} visible={open && visible && explorerOpen} active={canWriteProject ? tab?.name : undefined} onError={setStatus} onOpen={name => void run(() => readProject(name, project))} /> : <><p>{scopeLabel} 폴더를 열면 이 공간에서만 파일을 수정·저장합니다.</p>{tabs.length > 0 && <FileTree paths={[...new Set(tabs.map(file => file.name))]} directories={[]} disabled={locked} active={tab?.name} onOpen={name => { const file = [...tabs].reverse().find(file => file.name === name); if (file) { setActiveId(file.id); setEditorOpen(true); setMode('edit'); } }} />}</>}
         {project && <div className="code-workspace__new-file"><label>새 폴더 경로<input aria-label="새 프로젝트 하위 폴더" value={folderName} disabled={locked} placeholder="예: src/components" onChange={event => setFolderName(event.target.value)} /></label><button type="button" className="btn btn--ghost" disabled={locked || !folderName.trim()} onClick={() => void run(async () => { await createProjectDirectory(project, folderName.trim()); setFolderName(''); setStatus('프로젝트 안에 새 폴더를 만들었습니다.'); })}>새 폴더 만들기</button></div>}
         <div className="code-workspace__new-file"><label>새 파일 경로<input aria-label="새 코드 파일 경로" placeholder="src/main.py" value={newName} disabled={locked} onChange={event => setNewName(event.target.value)} /></label><button type="button" className="btn btn--ghost" disabled={locked || !newName.trim()} onClick={() => {
           try { const file = validateFiles([{ name: newName.trim(), content: '' }])[0]; addTab(file, project ? 'project' : 'generated', project || undefined, true); setMode('edit'); setNewName(''); } catch (error) { setStatus(String(error)); }
@@ -676,8 +680,8 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             {isMarkdown && <button type="button" className="btn btn--ghost" aria-label="PV · Markdown 미리보기" title="Markdown 문서를 렌더링해서 봅니다" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>PV</button>}
             <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(save)}>{canWriteProject ? '파일 저장' : '다운로드로 저장'} (Ctrl+S)</button>
             <button type="button" className="btn btn--ghost" disabled={locked || mode === 'preview'} title="선택 영역을 압축 첨부합니다. 선택이 없으면 현재 파일을 가져옵니다. 최대 12,000자." onMouseDown={event => event.preventDefault()} onClick={() => void run(importSelection)}>선택 가져오기 (Ctrl+L)</button>
-            {canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked} title="현재 내용을 저장하고 AI가 직접 수정할 파일로 지정합니다" onClick={() => void run(designateFile)}>에이전트 파일 지정</button>}
-            {native && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setStatus(await saveFilesToProject([tab])); })}>프로젝트 폴더에 저장</button>}
+            {canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked} title="현재 내용을 저장하고 AI가 직접 수정할 파일로 지정합니다" onClick={() => void run(designateFile)}>{assistantTarget === 'agent' ? '에이전트 파일 지정' : 'Chat 수정 파일 지정'}</button>}
+            {native && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setStatus(await saveFilesToProject([tab], assistantTarget)); })}>{scopeLabel} 폴더에 저장</button>}
             {tab.source === 'project' && canWriteProject && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => {
               if (dirty(tab) && !window.confirm('저장하지 않은 편집을 버리고 디스크에서 다시 읽을까요?')) return;
               void run(async () => { const content = await readProjectFile(tab.project!, tab.name); setTabs(current => current.map(file => file.id === tab.id ? { ...file, content, original: content } : file)); setStatus('디스크에서 다시 읽었습니다.'); });
@@ -734,7 +738,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     <div className="code-workspace__status" role="status">{status}</div>
   </section>
     <div className={`code-workspace__resizer${resizing ? ' is-resizing' : ''}`} hidden={!open || !visible || !editorOpen}
-      role="separator" aria-label="작업실 너비 조절" aria-orientation="vertical" aria-controls="code-workspace-panel"
+      role="separator" aria-label="작업실 너비 조절" aria-orientation="vertical" aria-controls={`code-workspace-panel-${assistantTarget}`}
       aria-valuemin={40} aria-valuemax={75} aria-valuenow={Math.round(width)} aria-valuetext={`${Math.round(width)}%`}
       tabIndex={0} title="좌우로 드래그하여 너비 조절 · 방향키로 조절 · 두 번 클릭하여 초기화"
       onPointerDown={event => {

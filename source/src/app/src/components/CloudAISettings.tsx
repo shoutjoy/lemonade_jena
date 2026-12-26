@@ -5,11 +5,15 @@ import './CloudAISettings.css';
 
 const roles: [CloudRole, string][] = [['chat', 'Chat · 컨텍스트 읽기·분석'], ['plan', 'Plan · 코드 분석·계획'], ['agent', 'Agent · 코딩·실행']];
 const apiKeyPages = [
-  { name: 'AI Studio (Gemini)', url: 'https://aistudio.google.com/apikey' },
-  { name: 'Groq', url: 'https://console.groq.com/keys' },
-  { name: 'LG EXAONE', url: 'https://docs.exaone.ai/ko/docs/overview' },
-  { name: 'OpenAI', url: 'https://platform.openai.com/api-keys' },
+  { provider: 'aistudio', name: 'AI Studio (Gemini)', url: 'https://aistudio.google.com/apikey' },
+  { provider: 'groq', name: 'Groq', url: 'https://console.groq.com/keys' },
+  { provider: 'exaone', name: 'LG EXAONE', url: 'https://docs.exaone.ai/ko/docs/overview' },
+  { provider: 'openai', name: 'OpenAI', url: 'https://platform.openai.com/api-keys' },
 ];
+
+function configuredProviders() {
+  return new Set(loadCloudSettings().profiles.filter(profile => getCloudApiKey(profile.id).trim()).map(profile => profile.provider));
+}
 
 function openApiKeyPage(url: string) {
   const hostApi = (window as unknown as { api?: { openExternal?: (url: string) => void } }).api;
@@ -19,6 +23,7 @@ function openApiKeyPage(url: string) {
 
 export default function CloudAISettings({ onClose }: { onClose: () => void }) {
   const [settings, setSettings] = useState(loadCloudSettings);
+  const [configured, setConfigured] = useState(configuredProviders);
   const [selected, setSelected] = useState(settings.profiles[0]?.id || '');
   const [provider, setProvider] = useState<CloudProvider>('aistudio');
   const [key, setKey] = useState(() => getCloudApiKey(selected));
@@ -66,6 +71,7 @@ export default function CloudAISettings({ onClose }: { onClose: () => void }) {
       if (current.selected) setCloudApiKey(current.selected, current.key);
       saveCloudSettings(current.settings);
       await flushCloudSettings();
+      setConfigured(configuredProviders());
       setNotice(automatic ? '연결 확인 후 API 키와 설정을 저장했습니다.' : '설정을 저장했습니다. 다음 요청부터 역할별 모델이 적용됩니다.');
       return true;
     } catch (error) { setNotice(`저장 실패: ${String(error)}`); return false; }
@@ -86,7 +92,10 @@ export default function CloudAISettings({ onClose }: { onClose: () => void }) {
       <header><div><h1 id="cloud-ai-title">Cloud AI setting</h1><p>AI JENA · Chat, Plan, 코딩 에이전트의 모델과 컨텍스트를 설정합니다.</p></div><button className="btn btn--ghost" onClick={onClose} aria-label="설정 닫기">닫기</button></header>
       <section><h2>역할별 AI 모델</h2><div className="cloud-ai-roles">{roles.map(([role, label]) => <label key={role}>{label}<select value={settings.roles[role]} onChange={event => setSettings(current => ({ ...current, roles: { ...current.roles, [role]: event.target.value } }))}><option value="local">로컬 · 앱에서 선택한 모델</option>{settings.profiles.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select></label>)}</div><p>Plan은 파일을 읽고 계획을 제시합니다. Agent는 도구 호출 지원 모델로 파일을 수정하고 승인받은 명령을 실행합니다.</p></section>
       <section><h2>공급자 연결 설정</h2><div className="cloud-ai-toolbar"><select aria-label="추가할 공급자" value={provider} onChange={event => setProvider(event.target.value as CloudProvider)}>{CLOUD_PROVIDERS.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select><button className="btn btn--ghost" onClick={() => { const item = settings.profiles.find(item => item.provider === provider && provider !== 'custom') || createCloudProfile(provider); if (selected) setCloudApiKey(selected, key); setSettings(current => ({ ...current, profiles: current.profiles.some(profile => profile.id === item.id) ? current.profiles : [...current.profiles, item] })); setSelected(item.id); setKey(getCloudApiKey(item.id)); setNotice('키와 모델을 입력하고 적용할 역할을 선택하세요.'); }}>연결 추가</button></div>
-      <div role="group" aria-label="공급자별 API 키 발급"><p>API 키 발급·관리 페이지</p><div className="cloud-ai-toolbar">{apiKeyPages.map(item => <button type="button" className="btn btn--ghost" key={item.name} title={`${item.name} API 키 페이지를 외부 브라우저에서 열기`} onClick={() => openApiKeyPage(item.url)}>{item.name} API 키 ↗</button>)}</div><p>브라우저에서 로그인해 키를 발급받은 뒤 아래 API key에 입력하세요. OpenAI 호환 공급자는 해당 서비스에서 키를 발급받으세요.</p></div>
+      <div role="group" aria-label="공급자별 API 키 발급"><p>API 키 발급·관리 페이지</p><div className="cloud-ai-toolbar">{apiKeyPages.map(item => {
+        const isConfigured = configured.has(item.provider as CloudProvider);
+        return <button type="button" className={`btn btn--ghost cloud-ai-key-link${isConfigured ? ' cloud-ai-key-link--configured' : ''}`} key={item.provider} title={`${item.name}${isConfigured ? ' · 연결 설정됨' : ''} API 키 페이지를 외부 브라우저에서 열기`} aria-description={isConfigured ? 'API 키가 저장된 연결입니다.' : '저장된 API 키가 없습니다.'} onClick={() => openApiKeyPage(item.url)}>{item.name} API 키 ↗</button>;
+      })}</div><p>빛나는 테두리는 API 키가 저장된 공급자입니다.</p><p>브라우저에서 로그인해 키를 발급받은 뒤 아래 API key에 입력하세요. OpenAI 호환 공급자는 해당 서비스에서 키를 발급받으세요.</p></div>
       {settings.profiles.length > 0 && <label>편집할 연결<select value={selected} onChange={event => select(event.target.value)}>{settings.profiles.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}
       {profile ? <fieldset disabled={testing}><div className="cloud-ai-fields">
         <label>연결 이름<input value={profile.name} onChange={event => update({ name: event.target.value })} /></label>

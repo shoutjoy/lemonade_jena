@@ -7,7 +7,7 @@ import FileDownloadButton from './FileDownloadButton';
 import { useProject } from '../features/chatHistory/projectWorkspace';
 import { PROJECT_FILE_DISCUSSION, openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { activeSkillsPrompt } from '../features/extensions/skills';
-import { codeFiles, generatedFilesZip, saveDownload, uniqueFiles, validateFiles, downloadFiles } from '../features/chatHistory/generatedFiles';
+import { codeFiles, toolGeneratedFiles, generatedFilesZip, saveDownload, uniqueFiles, validateFiles, downloadFiles } from '../features/chatHistory/generatedFiles';
 import { buildFileRuntime } from '../tools/fileTools';
 import React, { Suspense, lazy, useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import type { ChatMessage, ChatCompletionStats, ConnectionStatus, LoadedModel, ModelInfo, RealtimeTranscriptionHandle } from '../api';
@@ -1116,7 +1116,7 @@ const ChatView: React.FC<ChatViewProps> = ({
   const [resumeQueue, setResumeQueue] = useState(false);
   const [pendingCodeSelection, setPendingCodeSelection] = useState<CodeSelection>();
   useEffect(() => { setPendingCodeSelection(undefined); }, [activeId]);
-  const project = useProject();
+  const project = useProject('chat');
   const [agentFile, setAgentFile] = useState<{ projectId: string; name: string }>();
   const [documentPanelOpen, setDocumentPanelOpen] = useState(false);
   const documentToolsRef = useRef<HTMLDivElement>(null);
@@ -3787,7 +3787,7 @@ ${finalText}`
     }
     const selectionAgent = userMessage.codeSelection ? createSelectionAgent(userMessage.codeSelection) : null;
     if (selectionAgent) await selectionAgent.verify();
-    const activeToolRuntimes = [userMessage.agentFile ? null : omniRuntime, userMessage.agentFile ? null : selectedMcpRuntime, allowTools ? buildFileRuntime(conversationMarkdown({ title: 'Conversation', updatedAt: Date.now(), messages: [...priorMessages, userMessage] }), project, userMessage.agentFile?.name) : null].filter(
+    const activeToolRuntimes = [userMessage.agentFile ? null : omniRuntime, userMessage.agentFile ? null : selectedMcpRuntime, allowTools ? buildFileRuntime(conversationMarkdown({ title: 'Conversation', updatedAt: Date.now(), messages: [...priorMessages, userMessage] }), project, userMessage.agentFile?.name, 'chat') : null].filter(
       (runtime): runtime is ChatToolRuntime => !!runtime && runtime.tools.length > 0,
     );
     let toolRuntime: ChatToolRuntime | null = selectionAgent?.runtime || activeToolRuntimes[0] || null;
@@ -5107,7 +5107,7 @@ ${index}`;
       {/* Composer */}
       <div aria-live="polite" aria-atomic="true" className="sr-only">{unloadAnnouncement}</div>
       <div className="composer" onDrop={handleDrop} onDragOver={handleDragOver}>
-        {agentFile?.projectId === project?.id && agentFile && <div className="code-selection-attachment" role="group" aria-label="에이전트 수정 대상 파일"><strong>파일 에이전트 · {agentFile.name}</strong><button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => setAgentFile(undefined)}>지정 해제</button><small>요청하면 지정 파일을 읽고 직접 수정·저장합니다.</small></div>}
+        {agentFile?.projectId === project?.id && agentFile && <div className="code-selection-attachment" role="group" aria-label="Chat 수정 대상 파일"><strong>Chat 파일 수정 · {agentFile.name}</strong><button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => setAgentFile(undefined)}>지정 해제</button><small>요청하면 Chat 폴더의 지정 파일을 읽고 수정·저장합니다.</small></div>}
         {pendingCodeSelection && <CodeSelectionAttachment selection={pendingCodeSelection} onRemove={() => setPendingCodeSelection(undefined)} />}
         <div className="composer__toolbar">
           <button type="button" className="btn btn--ghost" onClick={() => window.dispatchEvent(new Event('open-cloud-ai-settings'))}>Cloud AI setting</button>
@@ -6189,8 +6189,8 @@ ${index}`;
             <Icon name={documentPanelOpen ? 'chevron-up' : 'chevron-down'} size={12} />
           </button>
           {documentPanelOpen && <section id="chat-document-input-settings" className="composer__writing-style composer__document-input" aria-label="실시간 입력기 설정">
-          <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace()}>문서 열기</button>
-          <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ newDocument: true })}>새 문서</button>
+          <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ target: 'chat' })}>문서 열기</button>
+          <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ newDocument: true, target: 'chat' })}>새 문서</button>
           <button type="button" className="btn btn--ghost composer__document-toggle" aria-pressed={documentInput !== 'off'} disabled={isBusy} onClick={() => {
             const enabled = documentInput === 'off';
             setDocumentInput(enabled ? documentPosition : 'off');
@@ -6712,9 +6712,7 @@ const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; ma
         {!codeTarget && !message.selectionEdit && message.content && !message.isError && <div className="message__actions" aria-label="답변 문서 넣기"><span>문서 넣기</span><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('cursor')}>← 커서 위치</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('replace')}>선택 영역 대체</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('line-below')}>한 줄 아래</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('append')}>문서 맨 아래</button>{documentInsertStatus && <span role="status">{documentInsertStatus}</span>}</div>}
         {!codeTarget && !message.selectionEdit && <GeneratedFiles codeTarget={codeTarget} disabled={actionsDisabled} files={uniqueFiles([
           ...codeFiles(message.content || ''),
-          ...(message.toolCalls || []).filter(call => call.status === 'done').flatMap(call => {
-            try { return call.generatedFiles ? downloadFiles(call.generatedFiles) : []; } catch { return []; }
-          }),
+          ...toolGeneratedFiles(message.toolCalls || []),
         ])} />}
         {onContinue && <button type="button" className="message__action" disabled={actionsDisabled} onClick={onContinue}>이어쓰기</button>}
         {message.markdownExport && markdownContent !== undefined && <div className="message__markdown-file generated-files">

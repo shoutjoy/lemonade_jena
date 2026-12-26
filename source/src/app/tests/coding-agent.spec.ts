@@ -7,12 +7,12 @@ test('editor persists granular undo, confirmed baseline and recovery across relo
   await mockModel(page);
   const openFile = async () => {
     await page.goto('/#/agent');
-    await expect(page.locator('#code-workspace-panel')).toBeVisible();
+    await expect(page.locator('#code-workspace-panel-agent')).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:open-code-workspace', { detail: { projectFile: 'app.js' } })));
     await expect(page.getByLabel('코드 파일 내용', { exact: true })).toBeEnabled();
   };
   await openFile();
-  const workspace = page.locator('#code-workspace-panel');
+  const workspace = page.locator('#code-workspace-panel-agent');
   const editor = page.getByLabel('코드 파일 내용', { exact: true });
   await editor.focus();
   await editor.press('Control+End');
@@ -125,7 +125,7 @@ async function nativeProject(page: Page, initialFiles: Record<string, string> = 
         }
         if (command === 'load_cloud_ai_settings') return { path: 'C:\\Test\\cloud-ai.json', data: null };
         if (command === 'save_cloud_ai_settings') return;
-        if (command === 'restore_project' || command === 'select_project') return { id: 'test-project', path: 'C:\\Agent Test Project' };
+        if (command === 'restore_project' || command === 'select_project') return args.scope === 'chat' ? null : { id: 'test-project', path: 'C:\\Agent Test Project' };
         if (command === 'list_project_files') return { files: Object.keys(files), directories: [], truncated: false };
         if (command === 'list_project_directory') {
           const directory = args.name || '';
@@ -431,7 +431,7 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   await agent.getByRole('button', { name: '현재 파일 지정', exact: true }).click();
   await expect(page.getByLabel('현재 작업 범위')).toContainText('지정 파일 · app.js');
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe('before\nlatest\nafter\n');
-  await page.locator('#code-workspace-panel').getByRole('button', { name: '코드 보기', exact: true }).click();
+  await page.locator('#code-workspace-panel-agent').getByRole('button', { name: '코드 보기', exact: true }).click();
   await page.locator('.code-workspace__source').focus();
   await page.locator('.code-workspace__source code').evaluate(element => {
     const range = document.createRange(); range.selectNodeContents(element);
@@ -942,4 +942,75 @@ test('Agent keeps settings below commands and collapses them at the bottom of si
     await toggle.click();
     await expect(settings).toBeHidden();
   }
+});
+
+
+test('Chat and Agent keep independent folders, drafts, saves and restored selections', async ({ page }) => {
+  await nativeProject(page, { 'app.js': 'agent-original' });
+  await mockModel(page);
+  await page.addInitScript(() => {
+    const host = window as any, original = host.__TAURI_INTERNALS__.invoke;
+    const load = () => JSON.parse(sessionStorage.getItem('scope-fixture') || JSON.stringify({
+      chat: { id: 'chat-one', path: 'C:/Documents/Lemonade Chat/one' }, agent: { id: 'agent-one', path: 'C:/AgentProject' },
+      files: { 'chat-one': { 'app.js': 'chat-original' }, 'agent-one': { 'app.js': 'agent-original' } }, writes: [],
+    }));
+    sessionStorage.setItem('scope-fixture', JSON.stringify(load()));
+    host.__TAURI_INTERNALS__.invoke = async (command: string, args: any = {}) => {
+      const state = load(), scope = args.scope || 'agent';
+      const persist = () => sessionStorage.setItem('scope-fixture', JSON.stringify(state));
+      if (command === 'restore_project') return state[scope];
+      if (command === 'forget_project') { state[scope] = null; persist(); return null; }
+      if (command === 'restore_chat_export_folder') return { id: 'export-base', path: 'C:/Documents' };
+      if (command === 'create_chat_export_folder') { state.chat = { id: 'chat-output', path: 'C:/Documents/Lemonade Chat/' + args.name }; state.files['chat-output'] = {}; persist(); return state.chat; }
+      if (command === 'list_project_files') return { files: Object.keys(state.files[args.id] || {}), directories: [], truncated: false };
+      if (command === 'list_project_directory') { const entries = Object.keys(state.files[args.id] || {}).map(name => ({ name, path: name, kind: 'file' })); return { entries, total: entries.length, nextOffset: null }; }
+      if (command === 'read_project_file') return state.files[args.id][args.name];
+      if (command === 'write_project_files') { for (const file of args.files) state.files[args.id][file.name] = file.content; state.writes.push(args.id); persist(); return null; }
+      return original(command, args);
+    };
+    const conversation = { id: 'scope-chat', title: 'Chat 파일', model: null, updatedAt: Date.now(), messages: [
+      { role: 'user', content: '분석 코드를 만들어 줘' }, { role: 'assistant', content: '```r filename=analysis.R\nx <- 1\n```' },
+    ] };
+    localStorage.setItem('lemonade:conversations', JSON.stringify({ version: 3, conversations: [conversation] }));
+    localStorage.setItem('lemonade:active_conversation', conversation.id);
+    localStorage.setItem('lemonade:persist_conversations', 'true');
+  });
+  await page.goto('/#/chat');
+  const chat = page.locator('#code-workspace-panel-chat'), agent = page.locator('#code-workspace-panel-agent');
+  const chatEditor = chat.getByLabel('코드 파일 내용', { exact: true }), agentEditor = agent.getByLabel('코드 파일 내용', { exact: true });
+  await expect(chat).toBeVisible();
+  await expect(chat.locator('header')).toContainText('Chat 파일');
+  await chat.locator('.code-workspace__file[title="app.js"]').click();
+  await expect(chatEditor).toHaveValue('chat-original');
+  await chatEditor.fill('chat-draft');
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(agent).toBeVisible();
+  await expect(agent.locator('header')).toContainText('C:/AgentProject');
+  await expect(agent.getByRole('tab', { name: /app.js/ })).toHaveCount(0);
+  await agent.locator('.code-workspace__file[title="app.js"]').click();
+  await agentEditor.fill('agent-draft');
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(chatEditor).toHaveValue('chat-draft');
+  await chatEditor.press('Control+s');
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('scope-fixture')!).writes)).toEqual(['chat-one']);
+  await page.getByRole('button', { name: 'Chat 새 폴더에 저장 (1)', exact: true }).click();
+  const panel = page.getByRole('group', { name: '새 폴더 저장 설정', exact: true });
+  await panel.getByRole('textbox', { name: '새 폴더 이름', exact: true }).fill('수시 생성');
+  await panel.getByRole('button', { name: '폴더 생성·저장 허용', exact: true }).click();
+  await expect(chat.locator('header')).toContainText('C:/Documents/Lemonade Chat/수시 생성');
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(agentEditor).toHaveValue('agent-draft');
+  await expect(agent.locator('header')).toContainText('C:/AgentProject');
+  await agentEditor.press('Control+s');
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('scope-fixture')!).writes)).toEqual(['chat-one', 'chat-output', 'agent-one']);
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await chat.getByRole('button', { name: 'Chat 파일 폴더 연결 해제', exact: true }).click();
+  page.on('dialog', dialog => dialog.accept());
+  await page.reload();
+  await expect(chat.locator('header')).not.toContainText('C:/AgentProject');
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(agent.locator('header')).toContainText('C:/AgentProject');
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('scope-fixture')!).files)).toMatchObject({
+    'chat-one': { 'app.js': 'chat-draft' }, 'chat-output': { 'analysis.R': 'x <- 1\n' }, 'agent-one': { 'app.js': 'agent-draft' },
+  });
 });

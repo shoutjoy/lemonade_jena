@@ -22,6 +22,10 @@ pub(crate) struct Project {
     path: String,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WorkspaceScope { Chat, Agent }
+
 #[derive(Deserialize, Serialize)]
 struct RememberedProject {
     version: u32,
@@ -46,6 +50,40 @@ fn workspace_config_path() -> Result<PathBuf, String> {
         .ok_or("사용자 설정 폴더를 찾을 수 없습니다.")?
         .join("lemonade")
         .join("project_workspace.json"))
+}
+
+fn scoped_workspace_config(scope: WorkspaceScope) -> Result<PathBuf, String> {
+    let config = workspace_config_path()?;
+    Ok(match scope {
+        WorkspaceScope::Agent => config,
+        WorkspaceScope::Chat => config.with_file_name("chat_workspace.json"),
+    })
+}
+
+fn paths_overlap(first: &Path, second: &Path) -> bool {
+    #[cfg(windows)]
+    let (first, second) = (
+        PathBuf::from(first.to_string_lossy().to_lowercase()),
+        PathBuf::from(second.to_string_lossy().to_lowercase()),
+    );
+    first.starts_with(&second) || second.starts_with(&first)
+}
+
+fn ensure_workspace_separation(path: &Path, scope: WorkspaceScope) -> Result<(), String> {
+    let other = match scope { WorkspaceScope::Chat => WorkspaceScope::Agent, WorkspaceScope::Agent => WorkspaceScope::Chat };
+    if let Some(other) = remembered_project(&scoped_workspace_config(other)?)? {
+        if paths_overlap(path, &other) {
+            return Err("Chat 파일 폴더와 Agent 작업 폴더는 서로 다른 위치를 선택해 주세요. 같은 폴더나 서로의 하위 폴더는 사용할 수 없습니다.".into());
+        }
+    }
+    if matches!(scope, WorkspaceScope::Agent) {
+        if let Some(base) = remembered_project(&export_config_path()?)? {
+            if paths_overlap(path, &base.join("Lemonade Chat")) {
+                return Err("Lemonade Chat 폴더는 Chat 결과물 전용입니다. Agent는 다른 작업 폴더를 선택해 주세요.".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn remember_project(config: &Path, path: &Path) -> Result<(), String> {
@@ -229,36 +267,92 @@ fn read_text(path: &Path) -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) async fn select_project(
-    state: tauri::State<'_, Projects>,
+    state: tauri::State<'_, Projects>, scope: Option<WorkspaceScope>,
 ) -> Result<Option<Project>, String> {
+    let scope = scope.unwrap_or(WorkspaceScope::Agent);
     let folder = rfd::AsyncFileDialog::new()
-        .set_title("프로젝트 폴더 선택 (새 폴더 만들기 가능)")
+        .set_title(match scope { WorkspaceScope::Chat => "Chat 파일 폴더 선택 · Agent 작업 폴더와 별도", WorkspaceScope::Agent => "Agent 작업 폴더 선택 · Chat 파일과 별도" })
         .pick_folder()
         .await;
     let Some(folder) = folder else {
         return Ok(None);
     };
-    register_and_remember(
-        &state,
-        folder.path().to_path_buf(),
-        &workspace_config_path()?,
-    )
-    .map(Some)
+    let path = folder.path().canonicalize().map_err(error)?;
+    ensure_workspace_separation(&path, scope)?;
+    register_and_remember(&state, path, &scoped_workspace_config(scope)?).map(Some)
+}
+
+fn export_config_path() -> Result<PathBuf, String> {
+    Ok(workspace_config_path()?.with_file_name("chat_export_folder.json"))
 }
 
 #[tauri::command]
-pub(crate) fn restore_project(
+pub(crate) async fn select_chat_export_folder(
     state: tauri::State<'_, Projects>,
 ) -> Result<Option<Project>, String> {
-    remembered_project(&workspace_config_path()?)?
+    let mut dialog =
+        rfd::AsyncFileDialog::new().set_title("채팅 파일 기본 저장 위치 선택 · 다운로드 또는 문서");
+    if let Some(path) = dirs::download_dir().or_else(dirs::document_dir) {
+        dialog = dialog.set_directory(path);
+    }
+    let Some(folder) = dialog.pick_folder().await else {
+        return Ok(None);
+    };
+    let path = folder.path().canonicalize().map_err(error)?;
+    ensure_workspace_separation(&path.join("Lemonade Chat"), WorkspaceScope::Chat)?;
+    register_and_remember(&state, path, &export_config_path()?).map(Some)
+}
+
+#[tauri::command]
+pub(crate) fn restore_chat_export_folder(
+    state: tauri::State<'_, Projects>,
+) -> Result<Option<Project>, String> {
+    remembered_project(&export_config_path()?)?
         .map(|path| register(&state, path))
         .transpose()
 }
 
 #[tauri::command]
-pub(crate) fn forget_project(state: tauri::State<'_, Projects>) -> Result<(), String> {
-    forget_remembered_project(&workspace_config_path()?)?;
-    state.0.lock().map_err(error)?.clear();
+pub(crate) fn create_chat_export_folder(
+    state: tauri::State<'_, Projects>,
+    id: String,
+    name: String,
+) -> Result<Project, String> {
+    let path = checked_path(&root(&state, &id)?, &format!("Lemonade Chat/{name}"))?;
+    ensure_workspace_separation(&path, WorkspaceScope::Chat)?;
+    let folder = create_export_folder(&state, &id, &name)?;
+    remember_project(&scoped_workspace_config(WorkspaceScope::Chat)?, &root(&state, &folder.id)?)?;
+    Ok(folder)
+}
+
+fn create_export_folder(state: &Projects, id: &str, name: &str) -> Result<Project, String> {
+    validate_name(name)?;
+    if name.contains('/') {
+        return Err("새 폴더 이름 하나를 입력해 주세요.".into());
+    }
+    let parent = root(state, id)?;
+    create_directory(&parent, "Lemonade Chat")?;
+    let path = checked_path(&parent, &format!("Lemonade Chat/{name}"))?;
+    fs::create_dir(&path).map_err(error)?;
+    register(state, path)
+}
+
+#[tauri::command]
+pub(crate) fn restore_project(
+    state: tauri::State<'_, Projects>, scope: Option<WorkspaceScope>,
+) -> Result<Option<Project>, String> {
+    let scope = scope.unwrap_or(WorkspaceScope::Agent);
+    remembered_project(&scoped_workspace_config(scope)?)?
+        .map(|path| { ensure_workspace_separation(&path, scope)?; register(&state, path) })
+        .transpose()
+}
+
+#[tauri::command]
+pub(crate) fn forget_project(state: tauri::State<'_, Projects>, scope: Option<WorkspaceScope>) -> Result<(), String> {
+    let config = scoped_workspace_config(scope.unwrap_or(WorkspaceScope::Agent))?;
+    let path = remembered_project(&config)?;
+    forget_remembered_project(&config)?;
+    if let Some(path) = path { state.0.lock().map_err(error)?.retain(|_, root| !root.starts_with(&path)); }
     Ok(())
 }
 
@@ -267,6 +361,7 @@ pub(crate) fn create_project_folder(
     state: tauri::State<'_, Projects>,
     id: String,
     name: String,
+    scope: Option<WorkspaceScope>,
 ) -> Result<Project, String> {
     let parent = root(&state, &id)?;
     validate_name(&name)?;
@@ -274,8 +369,10 @@ pub(crate) fn create_project_folder(
         return Err("새 폴더 이름 하나를 입력해 주세요.".into());
     }
     let path = checked_path(&parent, &name)?;
+    let scope = scope.unwrap_or(WorkspaceScope::Agent);
+    ensure_workspace_separation(&path, scope)?;
     fs::create_dir(&path).map_err(error)?;
-    register_and_remember(&state, path, &workspace_config_path()?)
+    register_and_remember(&state, path, &scoped_workspace_config(scope)?)
 }
 
 fn create_directory(root: &Path, name: &str) -> Result<(), String> {
@@ -938,4 +1035,53 @@ mod tests {
         assert!(remembered_project(&config).unwrap().is_none());
         remove_test_directory(dir);
     }
+    #[test]
+    fn chat_export_creates_only_new_child_without_changing_remembered_base() {
+        let dir = test_directory("chat-export");
+        let config = dir.join("base.json");
+        let state = Projects::default();
+        let base = register_and_remember(&state, dir.clone(), &config).unwrap();
+        let output = create_export_folder(&state, &base.id, "분석 결과").unwrap();
+        assert_eq!(root(&state, &output.id).unwrap(), dir.join("Lemonade Chat/분석 결과"));
+        assert_eq!(remembered_project(&config).unwrap(), Some(dir.clone()));
+        fs::write(dir.join("Lemonade Chat/분석 결과/analysis.R"), "x <- 1").unwrap();
+        for name in ["분석 결과", "../escape", "a/b", "C:\\escape", "", "NUL"] {
+            assert!(
+                create_export_folder(&state, &base.id, name).is_err(),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("Lemonade Chat/분석 결과/analysis.R")).unwrap(),
+            "x <- 1"
+        );
+        assert_ne!(
+            export_config_path().unwrap(),
+            workspace_config_path().unwrap()
+        );
+        remove_test_directory(dir);
+    }
+    #[test]
+    fn chat_and_agent_config_and_paths_are_distinct() {
+        assert_ne!(scoped_workspace_config(WorkspaceScope::Chat).unwrap(), scoped_workspace_config(WorkspaceScope::Agent).unwrap());
+        let base = test_directory("scope-paths");
+        assert!(paths_overlap(&base.join("agent"), &base.join("agent")));
+        assert!(paths_overlap(&base.join("agent"), &base.join("agent/sub")));
+        assert!(paths_overlap(&base.join("agent/sub"), &base.join("agent")));
+        assert!(!paths_overlap(&base.join("agent"), &base.join("agent-copy")));
+        assert!(!paths_overlap(&base.join("agent"), &base.join("Lemonade Chat/report")));
+        #[cfg(windows)]
+        assert!(paths_overlap(&base.join("Agent"), &base.join("agent/sub")));
+        let chat_config = base.join("chat.json");
+        let agent_config = base.join("agent.json");
+        fs::create_dir(base.join("chat")).unwrap();
+        fs::create_dir(base.join("agent")).unwrap();
+        remember_project(&chat_config, &base.join("chat")).unwrap();
+        remember_project(&agent_config, &base.join("agent")).unwrap();
+        forget_remembered_project(&chat_config).unwrap();
+        assert!(remembered_project(&chat_config).unwrap().is_none());
+        assert_eq!(remembered_project(&agent_config).unwrap(), Some(base.join("agent")));
+        remove_test_directory(base);
+    }
+
 }

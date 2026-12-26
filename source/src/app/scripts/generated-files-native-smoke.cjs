@@ -70,7 +70,7 @@ const fixture = {
     await page.getByRole('button', { name: 'src/main.py 다운로드', exact: true }).waitFor();
     await page.getByRole('button', { name: '코드·파일 ZIP 다운로드 (2)', exact: true }).waitFor();
     await page.getByRole('button', { name: '대화·개발 코드 ZIP 다운로드', exact: true }).waitFor();
-    await page.getByRole('button', { name: '프로젝트 폴더에 저장 (2)', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Chat 새 폴더에 저장 (2)', exact: true }).waitFor();
     await page.evaluate(() => {
       const originalFetch = window.fetch.bind(window);
       const files = {};
@@ -79,6 +79,8 @@ const fixture = {
       const projectInvoke = async (command, args) => {
         if (command === 'plugin:clipboard-manager|write_text') { window.__copiedPath = args.text; return null; }
         if (command === 'restore_project') return null;
+        if (command === 'restore_chat_export_folder') return { id: 'export-base', path: 'C:/test-exports' };
+        if (command === 'create_chat_export_folder') return { id: 'test-app', path: 'C:/test-exports/generated' };
         if (command === 'forget_project') return null;
         if (command === 'create_project_directory') { directories.push(args.name); return null; }
         if (command === 'mcp_client_action' && args.action === 'list') return [];
@@ -109,6 +111,10 @@ const fixture = {
           return files[args.name];
         }
         if (command === 'write_project_files') {
+          if (args.files.every(file => file.expectedContent === null) && args.files.some(file => file.name === 'README.md')) {
+            for (const file of args.files) files[file.name] = file.content;
+            return;
+          }
           for (const file of args.files) {
             if (file.expectedContent !== (files[file.name] ?? null)) throw new Error('파일 내용이 변경되었습니다. 다시 열어 주세요.');
           }
@@ -117,7 +123,7 @@ const fixture = {
         }
         throw new Error(`Unexpected project command: ${command}`);
       };
-      const projectCommands = new Set(['plugin:clipboard-manager|write_text', 'restore_project', 'forget_project', 'create_project_directory', 'select_project', 'create_project_folder', 'list_project_files', 'list_project_directory', 'read_project_file', 'write_project_files', 'mcp_client_action']);
+      const projectCommands = new Set(['restore_chat_export_folder', 'create_chat_export_folder', 'plugin:clipboard-manager|write_text', 'restore_project', 'forget_project', 'create_project_directory', 'select_project', 'create_project_folder', 'list_project_files', 'list_project_directory', 'read_project_file', 'write_project_files', 'mcp_client_action']);
       window.fetch = async (input, options) => {
         const url = new URL(String(input), location.href);
         const command = decodeURIComponent(url.pathname.slice(1));
@@ -153,8 +159,11 @@ const fixture = {
     assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'external change');
     page.on('dialog', dialog => dialog.accept());
     await page.getByRole('button', { name: '편집 닫기', exact: true }).click();
-    await page.getByRole('button', { name: '프로젝트 폴더에 저장 (2)', exact: true }).click();
-    await page.getByText('C:/test-projects/my-app에 2개 파일을 저장했습니다.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Chat 새 폴더에 저장 (2)', exact: true }).click();
+    const exportPanel = page.getByRole('group', { name: '새 폴더 저장 설정', exact: true });
+    await exportPanel.getByRole('textbox', { name: '새 폴더 이름', exact: true }).fill('generated');
+    await exportPanel.getByRole('button', { name: '폴더 생성·저장 허용', exact: true }).click();
+    await page.getByText('C:/test-exports/generated에 2개 파일을 저장했습니다.', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.__projectTestFiles['README.md']), '# 사용법\n테스트');
     assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("안녕")\n');
     await page.evaluate(() => {
@@ -201,9 +210,9 @@ const fixture = {
     await page.evaluate(() => { window.__projectTestFiles['src/main.py'] = 'print("AI 수정")'; window.dispatchEvent(new Event('lemonade:project-files-changed')); });
     await require('@playwright/test').expect(workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true })).toHaveValue('print("AI 수정")');
     await workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true }).fill('print("에이전트 지정 전 저장")');
-    await workbench.getByRole('button', { name: '에이전트 파일 지정', exact: true }).click();
+    await workbench.getByRole('button', { name: 'Chat 수정 파일 지정', exact: true }).click();
     assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("에이전트 지정 전 저장")');
-    await page.getByRole('group', { name: '에이전트 수정 대상 파일', exact: true }).getByText('파일 에이전트 · src/main.py', { exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Chat 수정 대상 파일', exact: true }).getByText('Chat 파일 수정 · src/main.py', { exact: true }).waitFor();
     assert.match(await page.locator('.composer__input').inputValue(), /src\/main.py/);
     await page.locator('.composer__input').fill('지정한 파일의 출력 문구를 에이전트 도구 저장 완료로 변경해 주세요.');
     await page.locator('.composer__send').click();
@@ -216,7 +225,7 @@ const fixture = {
     assert.equal(JSON.parse(editResult.content).status, 'saved');
     assert.equal(await page.evaluate(() => window.__projectTestFiles['src/main.py']), 'print("에이전트 도구 저장 완료")');
     await require('@playwright/test').expect(workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true })).toHaveValue('print("에이전트 도구 저장 완료")');
-    await page.getByRole('group', { name: '에이전트 수정 대상 파일', exact: true }).getByRole('button', { name: '지정 해제', exact: true }).click();
+    await page.getByRole('group', { name: 'Chat 수정 대상 파일', exact: true }).getByRole('button', { name: '지정 해제', exact: true }).click();
     await page.locator('.composer__input').fill('');
     const liveEditor = workbench.getByRole('textbox', { name: '코드 파일 내용', exact: true });
     await liveEditor.fill('사용자가 편집 중인 내용');

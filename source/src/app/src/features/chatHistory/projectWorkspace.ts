@@ -5,43 +5,50 @@ export interface Project { id: string; path: string }
 export interface ProjectEdit extends GeneratedFile { expectedContent?: string | null }
 export interface ProjectDirectoryEntry { name: string; path: string; kind: 'file' | 'directory' | 'link' | 'other'; blockedReason?: string | null }
 export interface ProjectDirectoryPage { entries: ProjectDirectoryEntry[]; total: number; nextOffset: number | null }
-let selected: Project | null = null;
-let selectionVersion = 0;
-let restoreAttempt: Promise<Project | null> | null = null;
-let activeFile: { projectId: string; name: string } | null = null;
+export type WorkspaceScope = 'chat' | 'agent';
+const workspaces = {
+  chat: { selected: null as Project | null, version: 0, restore: null as Promise<Project | null> | null, activeFile: null as { projectId: string; name: string } | null },
+  agent: { selected: null as Project | null, version: 0, restore: null as Promise<Project | null> | null, activeFile: null as { projectId: string; name: string } | null },
+};
 const listeners = new Set<() => void>();
 export const PROJECT_FILES_CHANGED = 'lemonade:project-files-changed';
 
-export function setProject(project: Project | null) {
-  selectionVersion++;
-  selected = project;
+export function setProject(project: Project | null, scope: WorkspaceScope = 'agent') {
+  const workspace = workspaces[scope];
+  workspace.version++;
+  workspace.selected = project;
   listeners.forEach(listener => listener());
 }
 
-export function setActiveProjectFile(projectId: string | null, name = '') { activeFile = projectId ? { projectId, name } : null; }
-export function activeProjectFile(project: Project): string | null { return activeFile?.projectId === project.id ? activeFile.name : null; }
+export function setActiveProjectFile(projectId: string | null, name = '', scope: WorkspaceScope = 'agent') {
+  workspaces[scope].activeFile = projectId ? { projectId, name } : null;
+}
+export function activeProjectFile(project: Project): string | null {
+  return Object.values(workspaces).find(workspace => workspace.activeFile?.projectId === project.id)?.activeFile?.name ?? null;
+}
 
-export function restoreRememberedProject(): Promise<Project | null> {
+export function restoreRememberedProject(scope: WorkspaceScope = 'agent'): Promise<Project | null> {
   if (!window.__TAURI_INTERNALS__) return Promise.resolve(null);
-  if (selected) return Promise.resolve(selected);
-  if (!restoreAttempt) {
-    const version = selectionVersion;
-    restoreAttempt = command<Project | null>('restore_project').then(project => {
-      if (project && version === selectionVersion && !selected) setProject(project);
-      return selected;
-    });
+  const workspace = workspaces[scope];
+  if (workspace.selected) return Promise.resolve(workspace.selected);
+  if (!workspace.restore) {
+    const version = workspace.version;
+    workspace.restore = command<Project | null>('restore_project', scope === 'chat' ? { scope } : undefined).then(project => {
+      if (project && version === workspace.version && !workspace.selected) setProject(project, scope);
+      return workspace.selected;
+    }).catch(error => { workspace.restore = null; throw error; });
   }
-  return restoreAttempt.then(() => selected);
+  return workspace.restore.then(() => workspace.selected);
 }
 
-export async function disconnectProject() {
-  await command<void>('forget_project');
-  setProject(null);
-  activeFile = null;
+export async function disconnectProject(scope: WorkspaceScope = 'agent') {
+  await command<void>('forget_project', scope === 'chat' ? { scope } : undefined);
+  setProject(null, scope);
+  workspaces[scope].activeFile = null;
 }
 
-export function useProject() {
-  return useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => selected);
+export function useProject(scope: WorkspaceScope = 'agent') {
+  return useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => workspaces[scope].selected);
 }
 
 async function command<T>(name: string, args?: Record<string, unknown>): Promise<T> {
@@ -50,8 +57,8 @@ async function command<T>(name: string, args?: Record<string, unknown>): Promise
   return invoke<T>(name, args);
 }
 
-export const selectProject = () => command<Project | null>('select_project');
-export const createProjectFolder = (project: Project, name: string) => command<Project>('create_project_folder', { id: project.id, name });
+export const selectProject = (scope: WorkspaceScope = 'agent') => command<Project | null>('select_project', scope === 'chat' ? { scope } : undefined);
+export const createProjectFolder = (project: Project, name: string, scope: WorkspaceScope = 'agent') => command<Project>('create_project_folder', { id: project.id, name, ...(scope === 'chat' ? { scope } : {}) });
 export const listProjectFiles = (project: Project) => command<{ files: string[]; directories?: string[]; truncated: boolean }>('list_project_files', { id: project.id });
 export const listProjectDirectory = (project: Project, name = '', offset = 0) => command<ProjectDirectoryPage>('list_project_directory', { id: project.id, name, offset });
 export async function createProjectDirectory(project: Project, name: string) {
@@ -68,11 +75,11 @@ export async function writeProjectFiles(project: Project, input: ProjectEdit[]) 
   window.dispatchEvent(new Event(PROJECT_FILES_CHANGED));
 }
 
-export async function saveFilesToProject(files: GeneratedFile[]): Promise<string> {
+export async function saveFilesToProject(files: GeneratedFile[], scope: WorkspaceScope = 'agent'): Promise<string> {
   const validated = validateFiles(files);
-  const project = selected || await selectProject();
+  const project = workspaces[scope].selected || await selectProject(scope);
   if (!project) return '폴더 선택을 취소했습니다.';
-  setProject(project);
+  setProject(project, scope);
   const listing = await listProjectFiles(project);
   const edits: ProjectEdit[] = [];
   for (const file of validated) {
@@ -85,4 +92,21 @@ export async function saveFilesToProject(files: GeneratedFile[]): Promise<string
   if (overwritten.length && !window.confirm(`다음 파일을 수정할까요?\n${overwritten.join('\n')}`)) return '저장을 취소했습니다.';
   await writeProjectFiles(project, edits);
   return `${project.path}에 ${files.length}개 파일을 저장했습니다.`;
+}
+
+export const restoreChatExportFolder = () => command<Project | null>('restore_chat_export_folder');
+export const selectChatExportFolder = () => command<Project | null>('select_chat_export_folder');
+
+export async function saveChatFilesInNewFolder(base: Project, name: string, input: GeneratedFile[]): Promise<string> {
+  const files = validateFiles(input);
+  const folderName = validateFiles([{ name: name.trim(), content: '' }])[0].name;
+  if (folderName.includes('/')) throw new Error('새 폴더 이름 하나를 입력해 주세요.');
+  const folder = await command<Project>('create_chat_export_folder', { id: base.id, name: folderName });
+  try {
+    await writeProjectFiles(folder, files);
+  } catch (error) {
+    throw new Error(`${folder.path} 폴더를 만들었으나 파일 저장이 완료되지 않았습니다. 일부 파일이 저장되었을 수 있습니다. ${String(error)}`);
+  }
+  setProject(folder, 'chat');
+  return `${folder.path}에 ${files.length}개 파일을 저장했습니다.`;
 }

@@ -59,3 +59,11 @@
 .composer__queue li { padding: 4px 0; }
 .composer__queue li > span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer__queue li > button { margin-left: 10px; }
+
+.generated-files__item { width: 100%; min-width: 0; }
+.generated-files__preview { width: 100%; min-width: 0; }
+.generated-files__preview summary { cursor: pointer; overflow-wrap: anywhere; padding: 8px 0; }
+.generated-files__preview pre { max-height: 360px; max-width: 100%; overflow: auto; padding: 12px; white-space: pre; font-size: 13px; }
+.generated-files__folder { width: 100%; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px; overflow-wrap: anywhere; }
+.generated-files__folder label { display: block; margin: 10px 0; }
+.generated-files__folder input { max-width: 100%; padding: 8px; color: inherit; background: var(--background-color); border: 1px solid var(--border-color); border-radius: 6px; font: inherit; }

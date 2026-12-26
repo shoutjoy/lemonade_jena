@@ -184,3 +184,15 @@ export async function serializeGeneratedFile(file: GeneratedFile): Promise<Uint8
   }
   return generatedFileBytes(file);
 }
+
+export function toolGeneratedFiles(calls: { name: string; status: string; generatedFiles?: GeneratedFile[]; args: string; rawArgs?: string }[]): GeneratedFile[] {
+  return calls.filter(call => call.status === 'done').flatMap(call => {
+    try {
+      if (call.generatedFiles) return downloadFiles(call.generatedFiles);
+      if (call.name === 'write_project_files' || call.name === 'create_download') {
+        return downloadFiles(JSON.parse(call.rawArgs || call.args).files);
+      }
+    } catch { /* Older tool records may contain display arguments instead of JSON. */ }
+    return [];
+  });
+}
