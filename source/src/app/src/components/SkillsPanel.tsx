@@ -1,3 +1,4 @@
+import { WrappedTextarea } from './WordWrap';
 import React, { useEffect, useRef, useState } from 'react';
 import { BROWSER_SKILL, FOCUSED_CODE_SKILL, FILE_GENERATION_SKILL, loadSkills, parseSkill, persistSkills, SKILLS_CHANGED, type InstalledSkill } from '../features/extensions/skills';
 
@@ -35,7 +36,7 @@ export default function SkillsPanel() {
     </div>
     {draft && <div className="extensions-editor">
       <label>스킬 이름<input value={name} onChange={event => setName(event.target.value)} /></label>
-      <textarea aria-label="스킬 문서" value={draft} spellCheck={false} onChange={event => setDraft(event.target.value)} />
+      <WrappedTextarea aria-label="스킬 문서" value={draft} spellCheck={false} onChange={event => setDraft(event.target.value)} />
       <button type="button" className="btn btn--primary" onClick={() => add(draft, name, editingId || undefined)}>스킬 저장</button>
       <button type="button" className="btn btn--ghost" onClick={() => { setDraft(''); setEditingId(null); }}>닫기</button>
     </div>}

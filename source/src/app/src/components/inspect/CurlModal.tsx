@@ -1,3 +1,4 @@
+import { WrappedPre } from '../WordWrap';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import api from '../../api';
 import { useI18n } from '../../i18n';
@@ -141,7 +142,7 @@ export default function CurlModal({
 
         {/* Box */}
         <div className="curl-box" style={{ height: '260px', overflowY: 'auto', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)', padding: 'var(--space-3)' }}>
-          <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'var(--font-mono, monospace)', fontSize: 'var(--text-xs)', color: 'var(--text-primary)' }}>{curlCommand}</pre>
+          <WrappedPre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'var(--font-mono, monospace)', fontSize: 'var(--text-xs)', color: 'var(--text-primary)' }}>{curlCommand}</WrappedPre>
         </div>
       </div>
 

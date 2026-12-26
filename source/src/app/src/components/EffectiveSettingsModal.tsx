@@ -1,3 +1,4 @@
+import { WrappedPre } from './WordWrap';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import api, { type ModelInfo, type ModelOptions, type LoadedModel, friendlyErrorMessage } from '../api';
@@ -633,7 +634,7 @@ const EffectiveSettingsModal: React.FC<EffectiveSettingsModalProps> = ({
             {error && <p className="effective-settings__error">{error}</p>}
             {!loading && !error && launchCommand && (
               <>
-                <pre className="effective-settings__command"><code>{formatCommand(launchCommand)}</code></pre>
+                <WrappedPre className="effective-settings__command"><code>{formatCommand(launchCommand)}</code></WrappedPre>
                 <p className="effective-settings__note">
                   <Icon name="info" size={12} /> {t('This is the exact command used to start the current backend process. Argument changes appear here after the model reloads.')}
                 </p>

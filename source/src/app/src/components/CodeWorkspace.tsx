@@ -1,3 +1,5 @@
+import { WrapButton, useWordWrap } from './WordWrap';
+import { editorOffsetTop } from '../features/chatHistory/editorViewport';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js';
 import { copyTextToClipboard } from '../clipboard';
@@ -10,7 +12,7 @@ import { editLines, type EditorEdit } from '../features/chatHistory/editorComman
 import MarkdownMessage from './MarkdownMessage';
 import { compressSelection, DOCUMENT_EDIT, IMPORT_CODE_SELECTION, IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, REPLACE_CODE_SELECTION, type CodeSelection, type CodeReplacement, type DocumentEdit } from '../features/chatHistory/codeSelection';
 import { validateFiles, saveGeneratedFile, type GeneratedFile } from '../features/chatHistory/generatedFiles';
-import { fileLanguage, htmlPreview, OPEN_CODE_WORKSPACE, PROJECT_FILE_DISCUSSION, AGENT_FILE_TARGET, REQUEST_AGENT_FILE, type OpenCodeRequest } from '../features/chatHistory/codeWorkspace';
+import { fileLanguage, htmlPreview, OPEN_CODE_WORKSPACE, CHAT_DOCUMENT_CREATED, PROJECT_FILE_DISCUSSION, AGENT_FILE_TARGET, REQUEST_AGENT_FILE, type OpenCodeRequest } from '../features/chatHistory/codeWorkspace';
 import { createProjectDirectory, disconnectProject, PROJECT_FILES_CHANGED, readProjectFile, restoreRememberedProject, saveFilesToProject, selectProject, setActiveProjectFile, setProject, useProject, writeProjectFiles, type Project } from '../features/chatHistory/projectWorkspace';
 import '../styles/hljs-styles.css';
 import './CodeWorkspace.css';
@@ -74,6 +76,9 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'code' | 'edit' | 'preview'>('code');
   const [documentZoom, setDocumentZoom] = useState(100);
+  const [wrap] = useWordWrap();
+  const measureRef = useRef<HTMLDivElement>(null);
+  const [lineMetrics, setLineMetrics] = useState<{ top: number; height: number }[]>([]);
   const [multiSelection, setMultiSelection] = useState<(MultiSelection & { tabId: number }) | null>(null);
   const composing = useRef(false);
   const multiRef = useRef(multiSelection);
@@ -235,7 +240,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     pendingSelection.current = null;
     editor.setSelectionRange(edit.start, edit.end, edit.direction);
     const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
-    const top = (edit.content.slice(0, edit.start).split('\n').length - 1) * lineHeight;
+    const top = editorOffsetTop(editor, edit.start);
     if (top < editor.scrollTop || top + lineHeight > editor.scrollTop + editor.clientHeight) editor.scrollTop = Math.max(0, top - editor.clientHeight / 2);
     syncEditorScroll();
     if (multiRef.current) editor.focus({ preventScroll: true });
@@ -484,7 +489,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
         if (!editor) return;
         const start = updated.slice(0, target.start).replace(/\r\n/g, '\n').length;
         editor.setSelectionRange(start, start + replacement.replace(/\r\n/g, '\n').length);
-        editor.scrollTop = Math.max(0, (updated.slice(0, target.start).split('\n').length - 3) * (parseFloat(getComputedStyle(editor).lineHeight) || 24));
+        editor.scrollTop = Math.max(0, editorOffsetTop(editor, start) - 2 * (parseFloat(getComputedStyle(editor).lineHeight) || 24));
       });
       complete();
     };
@@ -501,7 +506,11 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
         if (streams.current.size) { setStatus('실시간 입력이 끝난 후 새 문서를 열어 주세요.'); return; }
         let number = 1;
         while (tabsRef.current.some(file => file.name === `문서-${number}.md`)) number++;
-        try { addTab({ name: `문서-${number}.md`, content: '' }, 'generated', undefined, true, ++nextGroup); setEditorOpen(true); setMode('edit'); }
+        try {
+          addTab({ name: `문서-${number}.md`, content: '' }, 'generated', undefined, true, ++nextGroup);
+          setEditorOpen(true); setMode('edit');
+          if (assistantTarget === 'chat') window.dispatchEvent(new CustomEvent(CHAT_DOCUMENT_CREATED));
+        }
         catch (error) { setStatus(String(error)); }
       }
       if (request.files) { try { const group = ++nextGroup; validateFiles(request.files).forEach(file => addTab(file, 'generated', undefined, false, group)); } catch (error) { setStatus(String(error)); } }
@@ -558,13 +567,34 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     }
     return content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }, [tab?.content, language.language]);
+  useLayoutEffect(() => {
+    const mirror = measureRef.current;
+    const surface = mode === 'edit' ? editorRef.current : sourceRef.current?.closest('pre');
+    if (!wrap || !mirror || !surface) { setLineMetrics([]); return; }
+    const measure = () => {
+      mirror.style.width = `${surface.clientWidth}px`;
+      const children = Array.from(mirror.children) as HTMLElement[];
+      let top = 0;
+      const metrics = children.map(child => {
+        const height = child.getBoundingClientRect().height;
+        const line = { top, height }; top += height; return line;
+      });
+      setLineMetrics(metrics);
+      surface.scrollLeft = 0;
+      syncEditorScroll();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(surface);
+    return () => observer.disconnect();
+  }, [wrap, tab?.content, tab?.id, mode, documentZoom, open, visible, editorOpen]);
   const changes = useMemo(() => changedLines(history?.baseline ?? tab?.original ?? '', tab?.content ?? ''), [tab?.content, tab?.original, historyVersion]);
   const shaded = useMemo(() => {
     // Keep highlight.js multiline token spans intact; line marks are positioned behind the text.
-    return <span className="code-workspace__change-marks" aria-hidden="true">{Array.from(changes, line => <i key={line} style={{ top: `${line * 1.65}em` }} />)}</span>;
-  }, [changes]);
+    return <span className="code-workspace__change-marks" aria-hidden="true">{Array.from(changes, line => <i key={line} style={{ top: wrap && lineMetrics[line] ? lineMetrics[line].top : `${line * 1.65}em`, height: wrap && lineMetrics[line] ? lineMetrics[line].height : undefined }} />)}</span>;
+  }, [changes, wrap, lineMetrics]);
   const lineCount = tab?.content.split('\n').length || 1;
-  const numbers = Array.from({ length: Math.min(lineCount, 20000) }, (_, index) => index + 1).join('\n');
+  const numbers = Array.from({ length: Math.min(lineCount, 20000) }, (_, index) => <span key={index} style={{ display: 'block', height: wrap && lineMetrics[index] ? lineMetrics[index].height : '1.65em' }}>{index + 1}</span>);
 
   const syncEditorScroll = () => {
     const editor = editorRef.current;
@@ -663,7 +693,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'code'} onClick={() => setMode('code')}>코드 보기</button>
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'edit'} disabled={locked} onClick={() => setMode('edit')}>편집</button>
             <button type="button" className="btn btn--ghost" title="저장하지 않은 변경을 포함해 현재 파일 전체를 복사합니다." onClick={() => void copyContent()}>전체 복사</button>
-            <button type="button" className="btn btn--ghost" disabled={mode === 'preview'} title="코드 보기 또는 편집창에서 선택한 내용을 복사합니다." onMouseDown={event => event.preventDefault()} onClick={() => void copyContent(true)}>선택 복사</button>
+            <WrapButton /><button type="button" className="btn btn--ghost" disabled={mode === 'preview'} title="코드 보기 또는 편집창에서 선택한 내용을 복사합니다." onMouseDown={event => event.preventDefault()} onClick={() => void copyContent(true)}>선택 복사</button>
             <button type="button" className="btn btn--ghost" aria-label="문서 축소" disabled={mode === 'preview' || documentZoom <= 50} onClick={() => setDocumentZoom(current => Math.max(50, current - 10))}>−</button>
             <button type="button" className="btn btn--ghost" aria-label={`문서 배율 ${documentZoom}%, 클릭하여 100%로 초기화`} title="Ctrl+마우스 휠로 코드 보기·편집 글자 확대/축소 (50~300%). 클릭하면 100%로 초기화합니다." disabled={mode === 'preview'} onClick={() => setDocumentZoom(100)}>{documentZoom}%</button>
             <button type="button" className="btn btn--ghost" aria-label="문서 확대" disabled={mode === 'preview' || documentZoom >= 300} onClick={() => setDocumentZoom(current => Math.min(300, current + 10))}>+</button>
@@ -703,11 +733,12 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             <p>HTML 구조와 CSS 스타일을 격리해 미리봅니다. JavaScript·서버 코드를 실행하려면 별도 실행 환경이 필요합니다.</p>
             {previewWarnings.length > 0 && <details><summary>불러오지 못한 참조 파일 ({previewWarnings.length})</summary><ul>{previewWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
             <iframe key={preview} title={`${tab.name} HTML 미리보기`} sandbox="" srcDoc={preview} />
-          </div> : <div className="code-workspace__code-area">
+          </div> : <div className={`code-workspace__code-area${wrap ? ' is-wrapped' : ''}`}>
+            {wrap && <div ref={measureRef} className="code-workspace__wrap-measure" aria-hidden="true">{tab.content.replace(/\r\n/g, '\n').split('\n').map((line, index) => <div key={index}>{line || '\u200b'}</div>)}</div>}
             <pre className="code-workspace__numbers" aria-hidden="true" ref={numbersRef}>{numbers}</pre>
             {mode === 'edit' ? <div className="code-workspace__edit-layer">
               <pre aria-hidden="true" ref={highlightRef} className="code-workspace__source code-workspace__highlight"><span className="code-workspace__marked-source">{shaded}{multiSelection && multiSelection.tabId === tab.id && multiSelection.content === tab.content.replace(/\r\n/g, '\n') && <span className="code-workspace__multi-selections">{multiSelection.ranges.map((range, index) => <React.Fragment key={index}>{multiSelection.content.slice(index ? multiSelection.ranges[index - 1].end : 0, range.start)}<mark className={range.start === range.end ? 'is-caret' : undefined}>{multiSelection.content.slice(range.start, range.end)}</mark></React.Fragment>)}</span>}<code className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted + '\n' }} /></span></pre>
-              <textarea aria-label="코드 파일 내용" className="code-workspace__textarea" wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" ref={editorRef} disabled={locked} value={tab.content} onPointerDown={clearMultiSelection} onSelect={rememberPosition} onBlur={rememberPosition} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={event => { composing.current = false; handleEditorInput(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd); }} onScroll={syncEditorScroll} onChange={event => {
+              <textarea aria-label="코드 파일 내용" className="code-workspace__textarea" wrap={wrap ? 'soft' : 'off'} spellCheck={false} autoCapitalize="off" autoCorrect="off" ref={editorRef} disabled={locked} value={tab.content} onPointerDown={clearMultiSelection} onSelect={rememberPosition} onBlur={rememberPosition} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={event => { composing.current = false; handleEditorInput(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd); }} onScroll={syncEditorScroll} onChange={event => {
               handleEditorInput(event.target.value, event.target.selectionStart, event.target.selectionEnd);
             }} onKeyDown={event => {
               if (event.nativeEvent.isComposing || locked) return;

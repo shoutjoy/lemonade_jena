@@ -265,7 +265,7 @@ const server = http.createServer((req, res) => {
     assert.ok(await page.getByRole('group', { name: '원문 수정 에이전트 결과' }).count() >= 4);
     const historicalResult = page.getByRole('group', { name: '원문 수정 에이전트 결과' }).filter({ has: page.getByRole('button', { name: '에이전트 수정 되돌리기', exact: true }) }).first();
     await historicalResult.getByRole('button', { name: '에이전트 수정 되돌리기', exact: true }).click();
-    await historicalResult.getByText(/문서가 변경되었거나 대상이 닫혀/).waitFor();
+    await historicalResult.getByText(/문서가 변경되었거나 대상이 닫혀|코드 작업실을 열고 Ctrl\+L로 다시 가져와/).waitFor();
     console.log('Selection agent: real edit tool loop, original Markdown with nested fences, no new files/downloads, follow-up edits, pinned target after tab switch, undo, cancellation, strict text-only fallback, unsupported-tools fallback, stale-source protection, inline/CRLF edits, gzip roundtrip and persisted result passed.');
   } finally {
     if (browser) await browser.close();

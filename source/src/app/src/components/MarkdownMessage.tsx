@@ -1,3 +1,4 @@
+import { useWordWrap } from './WordWrap';
 import React, { useMemo, useRef, useEffect } from 'react';
 import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js';
@@ -51,6 +52,7 @@ const PURIFY_CONFIG: DOMPurify.Config = {
 
 const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content, onOptionSelect }) => {
   const { t } = useI18n();
+  const [wrap, toggleWrap] = useWordWrap();
   const containerRef = useRef<HTMLDivElement>(null);
 
   const md = useMemo(() => {
@@ -94,7 +96,7 @@ const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content, onOptionSele
         }
         const copyLabel: string = instance.utils.escapeHtml(t(COPY_LABEL));
         const copyCodeLabel: string = instance.utils.escapeHtml(t('Copy code'));
-        return `<div class="code-block"><div class="code-block__header"><span class="code-block__lang">${langLabel}</span><button class="code-block__copy" title="${copyLabel}" aria-label="${copyCodeLabel}">${copyLabel}</button></div><pre><code>${highlighted}</code></pre></div>`;
+        return `<div class="code-block${wrap ? ' is-wrapped' : ''}"><div class="code-block__header"><span class="code-block__lang">${langLabel}</span><button type="button" class="btn btn--ghost word-wrap-button" data-word-wrap="true" aria-label="자동 줄바꿈 (Wrap)" aria-pressed="${wrap}">Wrap: ${wrap ? '켜짐' : '꺼짐'}</button><button class="code-block__copy" title="${copyLabel}" aria-label="${copyCodeLabel}">${copyLabel}</button></div><pre><code>${highlighted}</code></pre></div>`;
       },
     });
 
@@ -105,9 +107,10 @@ const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content, onOptionSele
       const token = tokens[idx];
       return instance.options.highlight!(token.content, token.info.trim(), '') || '';
     };
+    instance.renderer.rules.code_block = (tokens, idx) => instance.options.highlight!(tokens[idx].content, '', '') || '';
 
     return instance;
-  }, [t]);
+  }, [t, wrap]);
 
   const html = useMemo(
     () => DOMPurify.sanitize(md.render(content || ''), PURIFY_CONFIG),
@@ -121,6 +124,10 @@ const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content, onOptionSele
 
     const handleClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
+
+      if (target.closest('[data-word-wrap]')) {
+        e.preventDefault(); e.stopPropagation(); toggleWrap(); return;
+      }
 
       // Copy button
       const copyBtn = target.closest('.code-block__copy') as HTMLButtonElement | null;
@@ -189,7 +196,7 @@ const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content, onOptionSele
       container.removeEventListener('click', handleClick);
       container.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onOptionSelect, t]);
+  }, [onOptionSelect, t, toggleWrap]);
 
 
   return (

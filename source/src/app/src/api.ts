@@ -2932,6 +2932,9 @@ class LemonadeAPI {
         body.chat_template_kwargs = { ...(isObject(body.chat_template_kwargs) ? body.chat_template_kwargs : {}), enable_thinking: body.enable_thinking };
       }
       const runtimeModel = this.loadedModels.find(candidate => candidate.model_name.toLowerCase() === model.trim().toLowerCase());
+      if ((runtimeModel?.recipe || requestRecipe).toLowerCase().startsWith('llamacpp')) {
+        body.timings_per_token = true;
+      }
       const runtimeContext = Number(runtimeModel ? await this.loadedModelContextSize(runtimeModel) : null);
       const contextLimit = effectiveSlotContextSize(
         runtimeContext > 0 ? runtimeContext : generationSettings.contextTokens,

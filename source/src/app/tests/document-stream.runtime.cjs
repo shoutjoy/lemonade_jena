@@ -29,11 +29,14 @@ const react = {
     }
   },
 };
+react.useLayoutEffect = react.useEffect;
 class BrowserEvents extends EventTarget {
   addEventListener(name, listener, options) { super.addEventListener(name, listener, typeof options === 'boolean' ? { capture: options } : options); }
   removeEventListener(name, listener, options) { super.removeEventListener(name, listener, typeof options === 'boolean' ? { capture: options } : options); }
 }
 const window = new BrowserEvents();
+let createdDocuments = 0;
+window.addEventListener('created', () => createdDocuments++);
 window.confirm = () => true;
 const document = new BrowserEvents();
 const context = vm.createContext({
@@ -52,9 +55,15 @@ function load(filename) {
   const requireModule = name => {
     if (name === 'react') return react;
     if (name === 'highlight.js') return { getLanguage: () => false };
+    if (name.endsWith('WordWrap')) return { useWordWrap: () => [false], WrapButton: () => null };
+    if (name.endsWith('editorHistory')) return {
+      ...load(path.join(root, 'features/chatHistory/editorHistory.ts')),
+      readHistory: () => ({ then(fn) { fn(undefined); return { catch() {} }; } }),
+      writeHistory: async () => {},
+    };
     if (name.endsWith('projectWorkspace')) return { useProject: () => null, restoreRememberedProject: async () => null, setActiveProjectFile() {} };
     if (name.endsWith('codeSelection')) return load(path.join(root, 'features/chatHistory/codeSelection.ts'));
-    if (name.endsWith('codeWorkspace')) return { OPEN_CODE_WORKSPACE: 'open', fileLanguage: () => ({ language: 'text', label: 'Text' }) };
+    if (name.endsWith('codeWorkspace')) return { OPEN_CODE_WORKSPACE: 'open', CHAT_DOCUMENT_CREATED: 'created', fileLanguage: () => ({ language: 'text', label: 'Text' }) };
     if (name.endsWith('generatedFiles')) return { validateFiles: files => files };
     return {};
   };
@@ -159,5 +168,6 @@ function open(content) {
   window.dispatchEvent(new context.CustomEvent('open', { detail: { newDocument: true } }));
   assert.equal(editor().props.value, '', 'new documents must have distinct tabs');
   assert.ok(find(render(), node => node.props?.['aria-label'] === '문서-2.md 탭 닫기'));
+  assert.equal(createdDocuments, 2, 'each successful new document must enable the chat input');
   console.log('document-stream runtime tests passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

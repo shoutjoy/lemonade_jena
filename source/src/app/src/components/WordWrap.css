@@ -1,0 +1,7 @@
+.word-wrap-view { min-width: 0; max-width: 100%; }
+.word-wrap-view > pre { max-width: 100%; box-sizing: border-box; overflow: auto; }
+.word-wrap-view > textarea { width: 100%; box-sizing: border-box; }
+.word-wrap-button { margin-block: 4px; font-size: 12px; }
+.word-wrap-button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.code-block__header { flex-wrap: wrap; gap: 8px; }
+.code-block.is-wrapped pre, .code-block.is-wrapped pre code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }

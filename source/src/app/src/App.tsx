@@ -1,3 +1,4 @@
+import { WrappedPre } from './components/WordWrap';
 import React, { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef, Component, ErrorInfo, ReactNode } from 'react';
 import type { LoadedModel, ModelInfo } from './api';
 import { Icon } from './components/Icon';
@@ -216,9 +217,9 @@ class ViewErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
           <h2>
             {t('Something went wrong in "{view}"', { view: t(this.props.view) })}
           </h2>
-          <pre>
+          <WrappedPre>
             {this.state.error.message}
-          </pre>
+          </WrappedPre>
           <button
             type="button"
             className="btn btn--primary btn--medium workspace-action-button workspace-action-button--primary workspace-action-button--medium"
@@ -728,6 +729,8 @@ const App: React.FC = () => {
     };
     setCurrentModel(current => {
       if (dictationTarget && (!current || current === dictationTarget)) return dictationTarget;
+      // Health polling can still report the previous runtime while a model loads.
+      if (current && infoSelectable(current)) return current;
       if (current && loadedModels.some(m => m.model_name === current && (modelHelpers.canSelectInComposer(m) || infoSelectable(m.model_name)))) return current;
       // A microphone-only ASR load must not replace an existing prompt mode,
       // including when the browser denies capture after ASR starts.

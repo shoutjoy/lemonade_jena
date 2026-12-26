@@ -8,6 +8,7 @@ mod research;
 mod cloud_ai;
 mod project;
 mod document;
+mod external_output;
 mod terminal;
 mod mcp_client;
 pub mod events;
@@ -193,6 +194,10 @@ pub fn run() {
             commands::save_markdown,
             commands::save_download,
             document::convert_hancom_document,
+            external_output::capture_external_output,
+            external_output::begin_external_output,
+            external_output::write_external_output,
+            external_output::end_external_output,
             project::select_project,
             project::select_chat_export_folder,
             project::restore_chat_export_folder,

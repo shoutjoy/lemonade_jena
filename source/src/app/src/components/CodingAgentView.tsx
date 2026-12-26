@@ -1,3 +1,4 @@
+import { WrappedPre } from './WordWrap';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelInfo, AgentStats } from '../api';
 import { captureCloudConfig, CLOUD_SETTINGS_EVENT, CLOUD_PROVIDERS, loadCloudSettings, saveCloudSettings, listCloudModels, type CloudSnapshot } from '../features/cloudAI/cloudAI';
@@ -421,7 +422,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('프로젝트 전체 범위로 전환했습니다.'); }}>대상 해제</button>}
         {targetFile && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ projectFile: targetFile, target: 'agent' })}>대상 파일 열기</button>}
       </div>
-      {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><pre>{selectionPreview}</pre></details>}
+      {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><WrappedPre>{selectionPreview}</WrappedPre></details>}
     <section className="coding-agent__scope" aria-labelledby="coding-agent-scope-title">
       <h2 id="coding-agent-scope-title">편집 대상</h2>
       <div className="coding-agent__file-picker">
@@ -510,11 +511,11 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       </div>
       {shownEvents.length === 0 && <p className="coding-agent__empty">모델 검사, 파일 탐색, 수정, 실행 결과가 여기에 표시됩니다.</p>}
       <ol aria-live="polite" aria-relevant="additions">
-        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details><summary>{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><pre>{event.text}</pre></details></li>)}
+        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details><summary>{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><WrappedPre>{event.text}</WrappedPre></details></li>)}
       </ol>
     </section>
     {changes.length > 0 && <section className="coding-agent__changes" aria-labelledby="coding-agent-changes-title"><h2 id="coding-agent-changes-title">파일 변경 확인</h2>
-      {changes.map((event, index) => <details key={index}><summary>{event.name || event.text}</summary>{event.undoSelection && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void undo(event)}>이 선택 편집 되돌리기</button>}<div className="coding-agent__diff"><div><h3>변경 전</h3><pre>{event.before ?? '(새 파일)'}</pre></div><div><h3>변경 후</h3><pre>{event.after ?? ''}</pre></div></div></details>)}
+      {changes.map((event, index) => <details key={index}><summary>{event.name || event.text}</summary>{event.undoSelection && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void undo(event)}>이 선택 편집 되돌리기</button>}<div className="coding-agent__diff"><div><h3>변경 전</h3><WrappedPre>{event.before ?? '(새 파일)'}</WrappedPre></div><div><h3>변경 후</h3><WrappedPre>{event.after ?? ''}</WrappedPre></div></div></details>)}
     </section>}
     </details>
     </div>
@@ -552,7 +553,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     {pending && <section className="coding-agent__approval" aria-labelledby="coding-agent-approval-title" role="alert">
       <h2 id="coding-agent-approval-title">명령 실행 승인</h2>
       <p>시작 폴더: {pending.projectPath}</p>
-      <pre>{pending.command}</pre>
+      <WrappedPre>{pending.command}</WrappedPre>
       <p>셸 명령은 현재 사용자 권한으로 실행되며 프로젝트 밖의 파일이나 네트워크에도 접근할 수 있습니다. 내용을 확인한 후 승인하세요.</p>
       <div className="coding-agent__actions"><button type="button" className="btn btn--primary" onClick={() => decide(true)}>이 명령 실행</button><button type="button" className="btn btn--ghost" onClick={() => decide(false)}>거절</button></div>
     </section>}

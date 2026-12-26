@@ -19,6 +19,7 @@ server-source/build/
 *.key
 .sync-state/
 .sync-pause
+external-output/
 jena-backups/
 models/
 *.gguf

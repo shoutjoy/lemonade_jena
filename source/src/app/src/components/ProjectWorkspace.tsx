@@ -1,3 +1,4 @@
+import { WrappedTextarea } from './WordWrap';
 import React, { useEffect, useState } from 'react';
 import { openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { createProjectFolder, disconnectProject, listProjectFiles, PROJECT_FILES_CHANGED, readProjectFile, selectProject, setProject, useProject, writeProjectFiles } from '../features/chatHistory/projectWorkspace';
@@ -77,7 +78,7 @@ export default function ProjectWorkspace({ disabled }: { disabled: boolean }) {
       </div>
       {editing && <div className="project-workspace__editor">
         <label>파일 경로<input aria-label="프로젝트 파일 경로" placeholder="예: src/main.py" value={name} readOnly={original !== null} disabled={locked} onChange={e => setName(e.target.value)} /></label>
-        <textarea aria-label="프로젝트 파일 내용" spellCheck={false} value={content} disabled={locked} onChange={e => setContent(e.target.value)} />
+        <WrappedTextarea aria-label="프로젝트 파일 내용" spellCheck={false} value={content} disabled={locked} onChange={e => setContent(e.target.value)} />
         <button type="button" className="btn btn--ghost" disabled={locked || !name.trim()} onClick={() => void run(async () => {
           await writeProjectFiles(project, [{ name, content, expectedContent: original }]); setOriginal(content); setStatus(`${name} 저장 완료`); await refresh();
         })}>파일 저장{dirty ? ' *' : ''}</button>

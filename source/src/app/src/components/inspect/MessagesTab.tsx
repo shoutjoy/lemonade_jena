@@ -1,3 +1,4 @@
+import { WrappedPre } from '../WordWrap';
 import React, { useState } from 'react';
 import { useI18n } from '../../i18n';
 import { type Trace } from '../../inspectStore';
@@ -86,7 +87,7 @@ function MessageCard({ m, idx, formatTokens, handleCopyFull }: MessageCardProps)
               <MarkdownMessage content={m.thinking ? stripLeadingThinking(m.content) : m.content} />
             </div>
           ) : (
-            <pre className="raw-text-body fade-in">{m.content}</pre>
+            <WrappedPre className="raw-text-body fade-in">{m.content}</WrappedPre>
           )}
 
           {m.thinking && (
@@ -236,7 +237,7 @@ export default function MessagesTab({
           ))}
         </div>
       ) : (
-        <pre className="raw-text-body messages-raw-payload fade-in">
+        <WrappedPre className="raw-text-body messages-raw-payload fade-in">
           <code>
             {JSON.stringify(
               selectedTrace.messages.map(m => ({
@@ -249,7 +250,7 @@ export default function MessagesTab({
               2
             )}
           </code>
-        </pre>
+        </WrappedPre>
       )}
     </div>
   );

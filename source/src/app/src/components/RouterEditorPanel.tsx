@@ -1,3 +1,4 @@
+import { WrappedPre } from './WordWrap';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api, { type CloudProviderRow, type ModelInfo } from '../api';
 import { useI18n } from '../i18n';
@@ -981,7 +982,7 @@ export const RouterEditorPanel: React.FC<RouterEditorPanelProps> = ({
                 {jsonCopied ? t('Copied') : t('Copy')}
               </WorkspaceActionButton>
             </div>
-            {jsonPreview ? <pre>{jsonPreview}</pre> : <div className="router-editor__empty">{t('Fix validation errors to generate the payload.')}</div>}
+            {jsonPreview ? <WrappedPre>{jsonPreview}</WrappedPre> : <div className="router-editor__empty">{t('Fix validation errors to generate the payload.')}</div>}
           </section>
         ) : (
           <>

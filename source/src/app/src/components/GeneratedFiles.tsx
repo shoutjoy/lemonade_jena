@@ -1,3 +1,4 @@
+import { WrappedPre } from './WordWrap';
 import React, { useEffect, useState } from 'react';
 import { replaceCodeSelection, type CodeSelection } from '../features/chatHistory/codeSelection';
 import FileDownloadButton from './FileDownloadButton';
@@ -54,7 +55,7 @@ export default function GeneratedFiles({ files, codeTarget, disabled }: { files:
     {files.map((file, index) => <div key={index} className="generated-files__item">
       <details className="generated-files__preview" open={files.length === 1 ? true : undefined}>
         <summary>{file.name} · 내용 보기</summary>
-        <pre tabIndex={0} aria-label={`${file.name} 미리보기`}>{file.content}</pre>
+        <WrappedPre tabIndex={0} aria-label={`${file.name} 미리보기`}>{file.content}</WrappedPre>
       </details>
       <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace({ files: [file], target: 'chat' })}>{file.name} 열기</button>
       <FileDownloadButton filename={file.name} disabled={busy} onClick={() => void save(file)} />
@@ -62,7 +63,7 @@ export default function GeneratedFiles({ files, codeTarget, disabled }: { files:
     </div>)}
     {replacement && codeTarget && <div role="group" aria-label="코드 대체 확인">
       <p>{codeTarget.name}의 {codeTarget.startLine}~{codeTarget.endLine}줄을 다음 코드로 대체합니다. 적용 후 편집기에서 확인하고 저장하세요.</p>
-      <pre style={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{replacement.content}</pre>
+      <WrappedPre style={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{replacement.content}</WrappedPre>
       <button type="button" className="btn btn--ghost" disabled={busy || disabled} onClick={async () => {
         setBusy(true);
         try { await replaceCodeSelection(codeTarget, replacement.content); setReplacement(undefined); setStatus('선택 영역을 대체했습니다. 편집기에서 확인 후 Ctrl+S로 저장하세요.'); }

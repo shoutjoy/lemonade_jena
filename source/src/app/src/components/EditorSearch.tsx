@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { EditorEdit } from '../features/chatHistory/editorCommands';
+import { editorOffsetTop } from '../features/chatHistory/editorViewport';
 
 interface Props {
   content: string;
@@ -34,8 +35,7 @@ export default function EditorSearch({ content, editor, replace, seed, request, 
       : matches.findIndex(offset => offset >= target.selectionEnd && (target.selectionStart !== target.selectionEnd || offset !== target.selectionStart || selected !== offset));
     const offset = matches[index < 0 ? backward ? matches.length - 1 : 0 : index];
     target.setSelectionRange(offset, offset + query.length);
-    const lineHeight = parseFloat(getComputedStyle(target).lineHeight) || 20;
-    target.scrollTop = Math.max(0, (text.slice(0, offset).split('\n').length - 1) * lineHeight - target.clientHeight / 2);
+    target.scrollTop = Math.max(0, editorOffsetTop(target, offset) - target.clientHeight / 2);
     target.dispatchEvent(new Event('scroll'));
     setSelected(offset);
   };

@@ -26,6 +26,7 @@
     "opener:allow-open-url",
     "clipboard-manager:default",
     "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-write-html",
     "clipboard-manager:allow-read-text",
     "deep-link:default"
   ]

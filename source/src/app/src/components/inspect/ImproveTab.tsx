@@ -1,3 +1,4 @@
+import { WrappedPre } from '../WordWrap';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import api, { type ChatMessage } from '../../api';
 import { useI18n } from '../../i18n';
@@ -994,7 +995,7 @@ ${truncatedOutput}
         maxWidth="640px"
       >
         <div className="inspect-modal-body">
-          <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'var(--font-mono, monospace)', fontSize: 'var(--text-xs)', color: 'var(--text-primary)', maxHeight: '400px', overflowY: 'auto', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)', padding: 'var(--space-3)' }}>{generatedMetaPayload}</pre>
+          <WrappedPre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'var(--font-mono, monospace)', fontSize: 'var(--text-xs)', color: 'var(--text-primary)', maxHeight: '400px', overflowY: 'auto', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)', padding: 'var(--space-3)' }}>{generatedMetaPayload}</WrappedPre>
         </div>
         <div className="inspect-modal-footer">
           <button

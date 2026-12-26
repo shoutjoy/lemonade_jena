@@ -105,3 +105,12 @@ body:has(.code-workspace__resizer.is-resizing) iframe { pointer-events: none; }
 
 .code-workspace__root > summary { padding: 8px 4px; border-bottom: 1px solid var(--border); }
 .code-workspace__root > summary small { display: block; margin: 4px 0 0 14px; color: var(--text-secondary); font-size: 10px; overflow-wrap: anywhere; }
+
+.code-workspace__code-area { position: relative; }
+.code-workspace__wrap-measure { position: absolute; visibility: hidden; pointer-events: none; box-sizing: border-box; padding: 0 12px; font: var(--document-font-size, 13px)/1.65 Consolas, 'Courier New', monospace; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.code-workspace__wrap-measure > div { min-height: 1.65em; }
+.code-workspace__code-area.is-wrapped .code-workspace__source,
+.code-workspace__code-area.is-wrapped .code-workspace__textarea { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; overflow-x: hidden; }
+.code-workspace__code-area.is-wrapped .code-workspace__marked-source { width: 100%; min-width: 0; }
+.code-workspace__code-area.is-wrapped code { white-space: inherit; overflow-wrap: inherit; word-break: inherit; }
+.code-workspace__code-area.is-wrapped code * { font-weight: inherit; font-style: inherit; }

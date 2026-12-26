@@ -108,6 +108,14 @@ assert.match(hook, /complete\(model, requestMessages,[\s\S]{0,190}includeUsage: 
 const api = fs.readFileSync(path.join(root, 'src/api.ts'), 'utf8');
 assert.match(api, /collectChatTokenCounts\(tokenCounts, chunk\)/);
 assert.match(api, /body\.stream_options = \{ \.\.\.options, include_usage: true \}/);
+assert.match(api, /\(runtimeModel\?\.recipe \|\| requestRecipe\)\.toLowerCase\(\)\.startsWith\('llamacpp'\)[\s\S]{0,80}body\.timings_per_token = true/);
+const liveTimings = newChatTokenCounts();
+collectChatTokenCounts(liveTimings, { timings: { predicted_n: 10, predicted_ms: 400, predicted_per_second: 25 } });
+assert.equal(liveTimings.timingCompletion, 10);
+assert.equal(liveTimings.timingDecodeTps, 25);
+collectChatTokenCounts(liveTimings, { timings: { predicted_n: 20, predicted_ms: 1000, predicted_per_second: 20 } });
+assert.equal(liveTimings.timingCompletion, 20);
+assert.equal(liveTimings.timingDecodeTps, 20);
 assert.match(chat, /contextTokens=\{cloudProfile\?\.contextTokens\}/);
 const css = fs.readFileSync(path.join(root, 'src/components/ContextMeter.css'), 'utf8');
 assert.match(css, /\.composer__tools-toggle\.composer__context-trigger\s*\{[^}]*width: 30px;[^}]*height: 30px;/);

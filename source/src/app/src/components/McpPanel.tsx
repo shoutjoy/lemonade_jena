@@ -1,3 +1,4 @@
+import { WrappedTextarea } from './WordWrap';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api, {
   ConnectionStatus,
@@ -559,7 +560,7 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
                     if (file.size > 256 * 1024) { setInstallNotice('MCP JSON은 최대 256KB입니다.'); return; }
                     void file.text().then(text => { setImportJson(text); setImportedServers(parseMcpImport(text)); setInstallNotice('가져올 서버의 설정 열기 버튼을 누르세요.'); }).catch(error => setInstallNotice(String(error)));
                   }} />
-                  <div className="extensions-editor"><textarea aria-label="MCP JSON" value={importJson} onChange={event => setImportJson(event.target.value)} placeholder={'{"mcpServers":{"browser":{"command":"npx","args":["-y","@playwright/mcp@latest"]}}}'} /></div>
+                  <div className="extensions-editor"><WrappedTextarea aria-label="MCP JSON" value={importJson} onChange={event => setImportJson(event.target.value)} placeholder={'{"mcpServers":{"browser":{"command":"npx","args":["-y","@playwright/mcp@latest"]}}}'} /></div>
                   <button type="button" className="btn btn--ghost" onClick={() => { try { setImportedServers(parseMcpImport(importJson)); setInstallNotice('가져올 서버를 선택하세요.'); } catch (error) { setInstallNotice(String(error)); } }}>JSON 확인</button>
                   <div className="extensions-actions">{importedServers.map((server, index) => <button key={index} type="button" className="btn btn--ghost" onClick={() => prepareInstall(server)}>{server.name} 설정 열기</button>)}</div>
                 </details>
@@ -648,8 +649,8 @@ const McpPanel: React.FC<McpPanelProps> = ({ connectionStatus, isActive }) => {
                     <>
                       <label><span>{t('Command')}</span><input value={draft.command} onChange={event => setDraft(current => ({ ...current, command: event.target.value }))} placeholder="npx" /></label>
                       <label><span>{t('Working directory · optional')}</span><input value={draft.workingDir} onChange={event => setDraft(current => ({ ...current, workingDir: event.target.value }))} /></label>
-                      <label className="mcp-server-form__wide"><span>{t('Arguments · one per line')}</span><textarea value={draft.args} onChange={event => setDraft(current => ({ ...current, args: event.target.value }))} placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/home/user/projects'} rows={4} /></label>
-                      <label className="mcp-server-form__wide"><span>{t('Environment references · one')} <code>{'KEY=${KEY}'}</code> {t('per line')}</span><textarea value={draft.env} onChange={event => setDraft(current => ({ ...current, env: event.target.value }))} placeholder="GITHUB_TOKEN=${GITHUB_TOKEN}" rows={3} /></label>
+                      <label className="mcp-server-form__wide"><span>{t('Arguments · one per line')}</span><WrappedTextarea value={draft.args} onChange={event => setDraft(current => ({ ...current, args: event.target.value }))} placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/home/user/projects'} rows={4} /></label>
+                      <label className="mcp-server-form__wide"><span>{t('Environment references · one')} <code>{'KEY=${KEY}'}</code> {t('per line')}</span><WrappedTextarea value={draft.env} onChange={event => setDraft(current => ({ ...current, env: event.target.value }))} placeholder="GITHUB_TOKEN=${GITHUB_TOKEN}" rows={3} /></label>
                       <p className="mcp-server-form__note">{t('The desktop app starts this command locally. Environment values must use references, and the referenced variables must exist in the desktop app environment.')}</p>
                     </>
                   )}

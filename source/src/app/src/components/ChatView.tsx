@@ -1,3 +1,5 @@
+import ExternalAnswerDialog from './ExternalAnswerDialog';
+import { captureExternalTarget, beginExternalOutput, sendExternalAnswer, type ExternalTarget, type OutputSession } from '../features/chatHistory/externalOutput';
 import GeneratedFiles from './GeneratedFiles';
 import SelectionEditResult from './SelectionEditResult';
 import { createSelectionAgent, parseSelectionEditResult, type SelectionEditResult as SelectionEdit } from '../tools/selectionAgent';
@@ -5,7 +7,7 @@ import CodeSelectionAttachment from './CodeSelectionAttachment';
 import { IMPORT_CODE_SELECTION, beginDocumentStream, insertDocument, codeSelectionPrompt, parseCodeSelection, type CodeSelection, type DocumentInsertMode } from '../features/chatHistory/codeSelection';
 import FileDownloadButton from './FileDownloadButton';
 import { useProject } from '../features/chatHistory/projectWorkspace';
-import { PROJECT_FILE_DISCUSSION, openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
+import { CHAT_DOCUMENT_CREATED, PROJECT_FILE_DISCUSSION, openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { activeSkillsPrompt } from '../features/extensions/skills';
 import { codeFiles, toolGeneratedFiles, generatedFilesZip, saveDownload, uniqueFiles, validateFiles, downloadFiles } from '../features/chatHistory/generatedFiles';
 import { buildFileRuntime } from '../tools/fileTools';
@@ -1128,12 +1130,55 @@ const ChatView: React.FC<ChatViewProps> = ({
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [documentPanelOpen]);
+  const [outputDestination, setOutputDestination] = useState<'internal' | 'external'>('internal');
+  const [externalMode, setExternalMode] = useState<'off' | 'stream' | 'complete'>('complete');
+  const [externalTarget, setExternalTarget] = useState<ExternalTarget>();
+  const [capturingExternal, setCapturingExternal] = useState(false);
+  const [externalPointUsed, setExternalPointUsed] = useState(false);
+  const [captureSeconds, setCaptureSeconds] = useState(0);
+  useEffect(() => {
+    if (!capturingExternal || captureSeconds <= 0) return;
+    const timer = window.setTimeout(() => setCaptureSeconds(seconds => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [capturingExternal, captureSeconds]);
   const [documentInput, setDocumentInput] = useState<'off' | 'cursor' | 'append'>('off');
   const [documentPosition, setDocumentPosition] = useState<'cursor' | 'append'>('cursor');
   const [documentStatus, setDocumentStatus] = useState('');
+  useEffect(() => {
+    const enableDocumentInput = () => {
+      setOutputDestination('internal');
+      setDocumentInput(documentPosition);
+      setAgentFile(undefined);
+      setPendingCodeSelection(undefined);
+      setDocumentStatus('새 문서 실시간 입력이 켜졌습니다. 채팅 요청을 보내면 답변이 생성되는 동안 문서에 입력됩니다.');
+    };
+    window.addEventListener(CHAT_DOCUMENT_CREATED, enableDocumentInput);
+    return () => window.removeEventListener(CHAT_DOCUMENT_CREATED, enableDocumentInput);
+  }, [documentPosition]);
+  const [selectedExternalAnswer, setSelectedExternalAnswer] = useState<string | null>(null);
+  const reserveExternalPoint = async () => {
+    setCapturingExternal(true); setCaptureSeconds(5); setExternalTarget(undefined); setExternalPointUsed(false);
+    setDocumentStatus('외부 문서의 입력 지점을 클릭하고 5초 동안 마우스를 그대로 두세요. 지정 후 레모네이드로 돌아옵니다.');
+    try {
+      const target = await captureExternalTarget(); setExternalTarget(target); saveChatHistoryPreference(true);
+      setAgentFile(undefined); setPendingCodeSelection(undefined);
+      setDocumentStatus('P1 예약 완료 · 대상 창을 확인한 뒤 답변을 보내세요.');
+    } catch (error) { setDocumentStatus(error instanceof Error ? error.message : String(error)); }
+    finally { setCapturingExternal(false); setCaptureSeconds(0); }
+  };
+  const sendSelectedExternalAnswer = async () => {
+    if (selectedExternalAnswer === null || !externalTarget || externalPointUsed || capturingExternal || isBusy) return;
+    setCapturingExternal(true); setExternalPointUsed(true); saveChatHistoryPreference(true);
+    setDocumentStatus('선택한 답변을 외부 문서에 입력합니다. 대상 창에서 기다려 주세요.');
+    try {
+      await sendExternalAnswer(externalTarget, selectedExternalAnswer);
+      setDocumentStatus('선택한 답변을 외부 문서에 넣었습니다. 내부에도 저장했습니다. 외부 문서에서 확인 후 Ctrl+S로 저장하세요.');
+    } catch (error) { setDocumentStatus(error instanceof Error ? error.message : String(error)); }
+    finally { setCapturingExternal(false); }
+  };
   const selectionAgents = useRef(new Map<string, ReturnType<typeof createSelectionAgent>>());
   const [selectionFinishingIds, setSelectionFinishingIds] = useState<Set<string>>(() => new Set());
-  const documentStreams = useRef(new Map<string, Awaited<ReturnType<typeof beginDocumentStream>>>());
+  const documentStreams = useRef(new Map<string, OutputSession>());
   useEffect(() => { setAgentFile(undefined); }, [project?.id]);
   const [automaticResearchOptions, setAutomaticResearchOptions] = useState<ResearchOptions>({ academic: false, web: false });
   const [writingStyle, setWritingStyle] = useState<WritingStyle>(loadWritingStyle);
@@ -2177,6 +2222,7 @@ const ChatView: React.FC<ChatViewProps> = ({
     const selectedInfo = selectedModel ? findModelInfoByName(knownModelInfos, selectedModel) : null;
     const selectedStillUsable = Boolean(selectedModel) && (
       loadedModels.some(m => m.model_name === selectedModel && canSelectInComposer(m))
+      || Boolean(selectedInfo && isComposerSelectableCapability(capabilityFromModelInfo(selectedInfo)))
       || isRouterModelInfo(selectedInfo)
     );
     const selectedDefault = lemonadeDefaultModel(selectedModel);
@@ -2424,8 +2470,8 @@ const ChatView: React.FC<ChatViewProps> = ({
     }
     const documentStream = documentStreams.current.get(convoId);
     documentStreams.current.delete(convoId);
-    if (documentStream) void documentStream.update(stats.content).then(() => {
-      documentStream.end(); setDocumentStatus('실시간 입력 완료 · 편집기에서 확인 후 저장하세요.');
+    if (documentStream) void (documentStream.finish ? documentStream.finish(stats.content) : documentStream.update(stats.content)).then(() => {
+      documentStream.end(); setDocumentStatus(documentStream.finish ? 'P1 전송 완료 · 대상 문서를 저장하세요. 다음 전송 전에 새 지점을 지정하세요.' : '문서 입력 완료 · 편집기에서 확인 후 저장하세요.');
     }).catch(error => { documentStream.end(); setDocumentStatus(String(error)); });
     const model = streamModelsRef.current[convoId] || null;
     delete streamModelsRef.current[convoId];
@@ -3874,7 +3920,16 @@ ${index}`;
 
     streamModelsRef.current[convoId] = modelSnapshot;
     if (selectionAgent) selectionAgents.current.set(convoId, selectionAgent);
-    if (!selectionAgent && documentInput !== 'off') {
+    if (!selectionAgent && outputDestination === 'external' && externalMode !== 'off') {
+      try {
+        if (!externalTarget) throw new Error('외부 입력 위치를 먼저 지정하세요.');
+        saveChatHistoryPreference(true);
+        documentStreams.current.set(convoId, await beginExternalOutput(externalTarget, externalMode));
+        setExternalPointUsed(true);
+        setDocumentStatus('P1 전송 예약됨 · 답변이 준비되면 지정한 창과 입력 지점으로 자동 이동합니다. 전송 중에는 대상 문서를 조작하지 마세요.');
+      } catch (error) { setDocumentStatus(String(error)); }
+    }
+    if (!selectionAgent && outputDestination === 'internal' && documentInput !== 'off') {
       try { documentStreams.current.set(convoId, await beginDocumentStream(documentInput)); setDocumentStatus('답변을 문서에 실시간 입력합니다.'); }
       catch (error) { setDocumentStatus(String(error)); }
     }
@@ -3892,7 +3947,7 @@ ${index}`;
     canUseAudioInput,
     persistMcpEnabled,
     project,
-    documentInput,
+    documentInput, outputDestination, externalMode, externalTarget,
     selectedMcpServerIds,
     selectedMcpToolNames,
     hasImageTools,
@@ -3961,6 +4016,12 @@ ${index}`;
   };
 
   const handleSend = async (overrideText?: string, fromBrowserPrompt = false, queued = false) => {
+    if (capturingExternal) return;
+    if (modeSupportsChatCompletions && outputDestination === 'external' && externalMode !== 'off' && (!externalTarget || externalPointUsed)) {
+      setDocumentPanelOpen(true);
+      setDocumentStatus('먼저 ① P1 입력 지점 지정을 눌러 외부 문서의 입력 위치를 예약하세요. 질문 내용은 그대로 유지됩니다.');
+      return;
+    }
     if (!queued && overrideText === undefined && canQueueMessage) {
       setQueuedMessages(messages => [...messages, { id: generateId(), conversationId: activeId!, text: inputValue.trim() }]);
       setInputValue('');
@@ -4597,7 +4658,7 @@ ${index}`;
       setModelPickerQuery('');
     } catch (err) {
       setFallbackModelOverride(null);
-      if (!cloudProfile && currentModel) onModelSelect(currentModel);
+      onModelSelect(option.name);
       setModelPickerError(friendlyErrorMessage(err));
       setModelPickerOpen(true);
     } finally {
@@ -4973,7 +5034,8 @@ ${index}`;
                   onEditUser={msg.role === 'user' && i > lastVideoJobIndex ? (text) => handleEditUserMessage(i, text) : undefined}
                   onResendUser={msg.role === 'user' && i > lastVideoJobIndex ? () => void handleResendQuestion(i) : undefined}
                   onDeleteUser={msg.role === 'user' && i > lastVideoJobIndex ? () => handleDeleteQuestion(i) : undefined}
-                  actionsDisabled={isBusy}
+                  actionsDisabled={isBusy || capturingExternal}
+                  onExternalInsert={content => { setSelectedExternalAnswer(content); setDocumentPanelOpen(false); setDocumentStatus('선택한 답변을 외부 문서에 보냅니다. 입력 지점을 지정한 뒤 보내기 버튼을 누르세요.'); }}
                   onContinue={!msg.selectionEdit && !msg.codeSelection && !messages.slice(0, i).reverse().find(message => message.role === 'user')?.codeSelection && i === messages.length - 1 && msg.role === 'assistant' && !msg.isError && msg.content.trim()
                     && !msg.generatedImages?.length && !msg.audioUrl && !msg.videoUrl && !msg.model3dUrl && modeSupportsChatCompletions
                     && continuationModelMatches && chatConnected ? () => void continueResponse(false, true) : undefined}
@@ -6185,10 +6247,43 @@ ${index}`;
           }
         }}>
           <button type="button" className="btn btn--ghost composer__document-trigger" aria-expanded={documentPanelOpen} aria-controls="chat-document-input-settings" onClick={() => setDocumentPanelOpen(open => !open)}>
-            실시간 입력기{documentInput !== 'off' ? ' · 켜짐' : ''}
+            {outputDestination === 'external' ? `외부 입력 · ${captureSeconds > 0 ? '지정 중' : capturingExternal ? '전송 중' : externalTarget && !externalPointUsed ? 'P1 준비' : 'P1 지정 필요'}` : `실시간 입력기${documentInput !== 'off' ? ' · 켜짐' : ''}`}
             <Icon name={documentPanelOpen ? 'chevron-up' : 'chevron-down'} size={12} />
           </button>
           {documentPanelOpen && <section id="chat-document-input-settings" className="composer__writing-style composer__document-input" aria-label="실시간 입력기 설정">
+          <label>입력 대상 <select aria-label="답변 입력 대상" value={outputDestination} disabled={isBusy || capturingExternal} onChange={event => setOutputDestination(event.target.value as 'internal' | 'external')}><option value="internal">앱 내부 문서</option><option value="external">외부 앱 / 웹페이지 커서</option></select></label>
+          {outputDestination === 'external' ? <>
+            <ol className="composer__external-steps" aria-label="외부 입력 순서">
+              <li><strong>① 입력 지점 지정</strong><span>아래 버튼을 누르고 5초 안에 외부 문서에서 글을 넣을 곳을 클릭한 뒤 마우스를 그대로 두세요.</span></li>
+              <li><strong>② 레모네이드에서 질문</strong><span>지정이 끝나면 앱으로 돌아옵니다. 질문을 작성하고 보내세요. 앱을 눌러도 P1 예약은 유지됩니다.</span></li>
+              <li><strong>③ P1에 자동 입력</strong><span>답변이 준비되면 대상 창을 열고 예약 지점을 한 번 클릭해 입력합니다. 전송 중에는 대상 창에서 기다려 주세요.</span></li>
+            </ol>
+            <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal} onClick={() => void reserveExternalPoint()}>{capturingExternal && captureSeconds > 0 ? `지정까지 ${captureSeconds}초 · 외부 문서를 클릭하세요` : '① P1 입력 지점 지정 (5초)'}</button>
+            {externalTarget && <div className="composer__external-point" aria-label="예약한 입력 지점">
+              <strong>{externalPointUsed ? (isBusy || capturingExternal ? 'P1 · 전송에 사용 중' : 'P1 · 사용 완료, 다음 전송 전에 다시 지정') : 'P1 · 입력 지점 예약됨'}</strong>
+              <span>대상: {externalTarget.title}</span>
+              <span>창 안의 지점: 가로 {externalTarget.x}, 세로 {externalTarget.y}</span>
+              {!externalPointUsed && <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal} onClick={() => { setExternalTarget(undefined); setDocumentStatus('P1 예약을 해제했습니다. 외부 전송 전에 다시 지정하세요.'); }}>지점 해제</button>}
+            </div>}
+            <label>전송 방식 <select aria-label="외부 답변 전송 방식" value={externalMode} disabled={isBusy || capturingExternal} onChange={event => {
+              setExternalMode(event.target.value as 'off' | 'stream' | 'complete');
+              if (event.target.value !== 'off') { saveChatHistoryPreference(true); setAgentFile(undefined); setPendingCodeSelection(undefined); }
+            }}><option value="complete">답변 완성 후 P1에 보내기 (권장)</option><option value="stream">생성하면서 P1에 실시간 입력</option><option value="off">자동 전송 끄기 · 앱 안에서만 답변</option></select></label>
+            <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal || !externalTarget || externalPointUsed || !activeConvo?.messages.some(message => message.role === 'assistant' && message.content && !message.isError)} onClick={async () => {
+              const answer = [...(activeConvo?.messages || [])].reverse().find(message => message.role === 'assistant' && message.content && !message.isError);
+              if (!answer || !externalTarget || externalPointUsed) return;
+              setCapturingExternal(true); setExternalPointUsed(true); saveChatHistoryPreference(true);
+              try { await sendExternalAnswer(externalTarget, answer.content); setDocumentStatus('최근 답변을 P1에 보냈습니다. 내부에도 저장했습니다. 다음 전송 전에 P1을 다시 지정하세요.'); }
+              catch (error) { setDocumentStatus(String(error)); }
+              finally { setCapturingExternal(false); }
+            }}>최근 답변을 P1에 보내기</button>
+            <details className="composer__external-rules"><summary>입력 지점이 유지되는 규칙</summary>
+              <ul><li>P1은 화면의 입력 지점을 기억합니다. 글자 번호나 문단에 붙는 책갈피는 아닙니다.</li>
+              <li>지정 후 레모네이드에서 질문해도 괜찮습니다. 외부 문서의 스크롤·확대·탭·내용·창 크기는 바꾸지 마세요. 바꿨다면 다시 지정하세요.</li>
+              <li>한 번 전송하면 P1을 사용 완료로 표시합니다. 다음 답변은 새 지점을 지정해야 합니다. 전송 중 다른 창으로 이동하면 입력을 중단합니다.</li>
+              <li>일반 텍스트로 입력하고, 선택 영역을 유지하지 않고 지정 지점을 클릭합니다. 문서 저장은 대상 앱에서 Ctrl+S. 답변은 내부 대화와 로컬 백업에도 저장합니다.</li></ul>
+            </details>
+          </> : <>
           <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ target: 'chat' })}>문서 열기</button>
           <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ newDocument: true, target: 'chat' })}>새 문서</button>
           <button type="button" className="btn btn--ghost composer__document-toggle" aria-pressed={documentInput !== 'off'} disabled={isBusy} onClick={() => {
@@ -6202,7 +6297,8 @@ ${index}`;
             setDocumentPosition(position);
             if (documentInput !== 'off') setDocumentInput(position);
           }}><option value="cursor">← 커서 위치</option><option value="append">문서 맨 아래</option></select></label>
-          <small>Explorer에서 연 문서에 답변만 실시간으로 입력합니다. 생성 중지는 채팅의 중지 버튼, 저장은 Ctrl+S.</small>
+          <small>새 문서를 만들면 실시간 입력이 자동으로 켜집니다. 열린 문서에 답변만 입력하며, 생성 중지는 채팅의 중지 버튼, 저장은 Ctrl+S.</small>
+          </>}
           {documentStatus && <span role="status">{documentStatus}</span>}
           </section>}
         </div></>} />}
@@ -6237,6 +6333,11 @@ ${index}`;
       <div aria-live="polite" aria-atomic="false" className="sr-only">
         {liveText}
       </div>
+      {selectedExternalAnswer !== null && <ExternalAnswerDialog
+        content={selectedExternalAnswer} target={externalPointUsed ? undefined : externalTarget}
+        busy={capturingExternal || isBusy} captureSeconds={captureSeconds} status={documentStatus}
+        onReserve={() => void reserveExternalPoint()} onSend={() => void sendSelectedExternalAnswer()}
+        onClose={() => setSelectedExternalAnswer(null)} />}
     </>
   );
 };
@@ -6566,7 +6667,7 @@ async function downloadImage(src: string, filename: string): Promise<void> {
 
 type CopyState = 'idle' | 'copied' | 'failed';
 
-const CopyButton: React.FC<{ text: string; disabled?: boolean; label?: string }> = ({ text, disabled, label }) => {
+const CopyButton: React.FC<{ text: string; disabled?: boolean; label?: string; onCopy?: () => Promise<void> }> = ({ text, disabled, label, onCopy }) => {
   const { t } = useI18n();
   const [state, setState] = useState<CopyState>('idle');
   const resetTimerRef = useRef<number | null>(null);
@@ -6576,7 +6677,7 @@ const CopyButton: React.FC<{ text: string; disabled?: boolean; label?: string }>
   }, []);
 
   const handleCopy = () => {
-    void copyTextToClipboard(text)
+    void (onCopy ? onCopy() : copyTextToClipboard(text))
       .then(() => setState('copied'))
       .catch(() => setState('failed'))
       .finally(() => {
@@ -6598,7 +6699,7 @@ const CopyButton: React.FC<{ text: string; disabled?: boolean; label?: string }>
   );
 };
 
-const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; markdownContent?: string; activeModel: ModelSnapshot | null; userLabel: string; defaultThinkingOpen?: boolean; onOptionSelect?: (text: string) => void; onRetry?: () => void; onSpeak?: () => void; onEditUser?: (text: string) => void; onResendUser?: () => void; onDeleteUser?: () => void; onContinue?: () => void; actionsDisabled?: boolean; onResumeVideo?: () => void; onBranch?: () => void }> = ({ message, codeTarget, markdownContent, activeModel, userLabel, defaultThinkingOpen = false, onOptionSelect, onRetry, onSpeak, onEditUser, onResendUser, onDeleteUser, onContinue, actionsDisabled, onResumeVideo, onBranch }) => {
+const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; markdownContent?: string; activeModel: ModelSnapshot | null; userLabel: string; defaultThinkingOpen?: boolean; onOptionSelect?: (text: string) => void; onRetry?: () => void; onSpeak?: () => void; onEditUser?: (text: string) => void; onResendUser?: () => void; onDeleteUser?: () => void; onContinue?: () => void; actionsDisabled?: boolean; onResumeVideo?: () => void; onBranch?: () => void; onExternalInsert?: (content: string) => void }> = ({ message, codeTarget, markdownContent, activeModel, userLabel, defaultThinkingOpen = false, onOptionSelect, onRetry, onSpeak, onEditUser, onResendUser, onDeleteUser, onContinue, actionsDisabled, onResumeVideo, onBranch, onExternalInsert }) => {
   const { t } = useI18n();
   const [thinkingOpen, setThinkingOpen] = useState(defaultThinkingOpen);
   const [isEditing, setIsEditing] = useState(false);
@@ -6607,9 +6708,16 @@ const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; ma
   const [markdownSaveStatus, setMarkdownSaveStatus] = useState('');
   const [markdownSaving, setMarkdownSaving] = useState(false);
   const [documentInsertStatus, setDocumentInsertStatus] = useState('');
+  const answerArticleRef = useRef<HTMLElement>(null);
+  const copyRenderedAnswer = async () => {
+    const rendered = answerArticleRef.current?.querySelector<HTMLElement>(':scope > .message__body > .message__content');
+    if (!rendered) throw new Error('답변 표시가 끝난 후 다시 복사해 주세요.');
+    const { copyRenderedElementToClipboard } = await import('../features/chatHistory/renderedClipboard');
+    await copyRenderedElementToClipboard(rendered);
+  };
   const insertAnswer = async (mode: DocumentInsertMode) => {
     try { await insertDocument(message.content, mode); setDocumentInsertStatus('문서에 답변을 넣었습니다. 편집기에서 확인 후 저장하세요.'); }
-    catch (error) { setDocumentInsertStatus(String(error)); }
+    catch (error) { setDocumentInsertStatus(`${error instanceof Error ? error.message : String(error)} 외부 한글·Word·메모장에는 ‘외부 문서에 넣기’를 눌러 주세요.`); }
   };
 
   useEffect(() => {
@@ -6687,7 +6795,7 @@ const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; ma
   const articleClass = `message message--assistant${message.isError ? ' message--error' : ''}`;
 
   return (
-    <article className={articleClass}>
+    <article ref={answerArticleRef} className={articleClass}>
       <div className="message__avatar">
         {message.isError ? '!' : modelInitial(displayModel)}
       </div>
@@ -6709,7 +6817,7 @@ const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; ma
         )}
         {message.toolCalls && <ToolCallsDisplay calls={message.toolCalls} onOptionSelect={onOptionSelect} />}
         {message.selectionEdit ? <SelectionEditResult result={message.selectionEdit} disabled={actionsDisabled} /> : message.content && <MarkdownMessage content={message.content} onOptionSelect={onOptionSelect} />}
-        {!codeTarget && !message.selectionEdit && message.content && !message.isError && <div className="message__actions" aria-label="답변 문서 넣기"><span>문서 넣기</span><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('cursor')}>← 커서 위치</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('replace')}>선택 영역 대체</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('line-below')}>한 줄 아래</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('append')}>문서 맨 아래</button>{documentInsertStatus && <span role="status">{documentInsertStatus}</span>}</div>}
+        {!codeTarget && !message.selectionEdit && message.content && !message.isError && <div className="message__actions" aria-label="답변 문서 넣기">{onExternalInsert && <button type="button" className="message__action message__action--external" disabled={actionsDisabled} onClick={() => onExternalInsert(message.content)}>외부 문서에 넣기</button>}<span>앱 내부 문서에 넣기</span><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('cursor')}>← 커서 위치</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('replace')}>선택 영역 대체</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('line-below')}>한 줄 아래</button><button type="button" className="message__action" disabled={actionsDisabled} onMouseDown={event => event.preventDefault()} onClick={() => void insertAnswer('append')}>문서 맨 아래</button>{documentInsertStatus && <span role="status">{documentInsertStatus}</span>}</div>}
         {!codeTarget && !message.selectionEdit && <GeneratedFiles codeTarget={codeTarget} disabled={actionsDisabled} files={uniqueFiles([
           ...codeFiles(message.content || ''),
           ...toolGeneratedFiles(message.toolCalls || []),
@@ -6796,7 +6904,8 @@ const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; ma
           </div>
         )}
         <div className="message__actions" aria-label={t('Message actions')}>
-          <CopyButton text={message.content || message.thinking || ''} disabled={!(message.content || message.thinking)} />
+          <CopyButton text={message.content || message.thinking || ''} disabled={!(message.content || message.thinking)} label="MD Copy" />
+          {message.content && !message.selectionEdit && <CopyButton text={message.content} label="Render Copy" onCopy={copyRenderedAnswer} />}
           {onSpeak && (
             <button type="button" className="message__action" onClick={onSpeak}>
               <Icon name="tts" size={13} /> {t('Read aloud')}

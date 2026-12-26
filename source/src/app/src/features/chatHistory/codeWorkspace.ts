@@ -1,6 +1,7 @@
 import { validateFiles, type GeneratedFile } from './generatedFiles';
 
 export const OPEN_CODE_WORKSPACE = 'lemonade:open-code-workspace';
+export const CHAT_DOCUMENT_CREATED = 'lemonade:chat-document-created';
 export const PROJECT_FILE_DISCUSSION = 'lemonade:project-file-discussion';
 export const AGENT_FILE_TARGET = 'lemonade:agent-file-target';
 export const REQUEST_AGENT_FILE = 'lemonade:request-agent-file';
