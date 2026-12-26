@@ -46,6 +46,7 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
   assert.equal(files.codeFiles('```\nlibrary(ggplot2)\n```')[0].name, 'file-1.R');
   const rBlocks = files.codeFiles(Array.from({ length: 5 }, () => '```R\nlibrary(ggplot2)\nx <- 1\n```').join('\n'));
   assert.deepEqual(rBlocks.map(file => file.name), ['file-1.R', 'file-2.R', 'file-3.R', 'file-4.R', 'file-5.R']);
+  assert.equal(files.downloadFiles([{ name: 'analysis', content: 'library(ggplot2)' }])[0].name, 'analysis.R');
   const documentFile = { name: '보고서.docx', content: '한글 문서 < & >\n둘째\t줄\n' };
   const docx = files.generatedFileBytes(documentFile);
   const docCheck = spawnSync('python', ['-c', 'import sys,io,zipfile; from docx import Document; b=sys.stdin.buffer.read(); z=zipfile.ZipFile(io.BytesIO(b)); assert z.testzip() is None; d=Document(io.BytesIO(b)); assert [p.text for p in d.paragraphs]==["한글 문서 < & >","둘째\\t줄",""]'], { input: docx });
@@ -53,7 +54,7 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
   const documentZip = await files.generatedFilesZip([documentFile, ...rBlocks]);
   const documentZipCheck = spawnSync('python', ['-c', 'import sys,io,zipfile; from docx import Document; z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; assert z.namelist()==["보고서.docx"]+[f"file-{i}.R" for i in range(1,6)]; assert Document(io.BytesIO(z.read("보고서.docx"))).paragraphs[0].text=="한글 문서 < & >"; assert z.read("file-5.R").decode()=="library(ggplot2)\\nx <- 1\\n"'], { input: documentZip });
   assert.equal(documentZipCheck.status, 0, documentZipCheck.stderr.toString());
-  for (const name of ['fake.pdf', 'fake.doc', 'fake.xlsx', 'fake.pptx']) assert.throws(() => files.downloadFiles([{ name, content: 'plain text' }]));
+  for (const name of ['fake.pdf', 'fake.doc', 'fake.xlsx', 'fake.pptx', 'fake.odt', 'fake.xls', 'fake.png', 'fake.rds', 'fake.sqlite', 'fake.mp3']) assert.throws(() => files.downloadFiles([{ name, content: 'plain text' }]));
   global.window = { __TAURI_INTERNALS__: false };
   await assert.rejects(() => files.serializeGeneratedFile({ name: '보고서.hwp', content: '한글' }), /Windows/);
   global.window = { __TAURI_INTERNALS__: true };

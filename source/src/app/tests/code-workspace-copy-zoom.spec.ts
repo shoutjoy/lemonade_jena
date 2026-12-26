@@ -6,6 +6,7 @@ test.beforeEach(async ({ page }) => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { (window as any).copiedText = text; } } });
   });
   await page.goto('/');
+  await page.locator('.composer__document-trigger').click();
   await expect(page.getByRole('button', { name: '새 문서', exact: true })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:open-code-workspace', { detail: { files: [
     { name: 'main.py', content: '# 한글\nprint("hello")\n' },

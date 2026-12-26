@@ -453,7 +453,7 @@ fn write_files(root: &Path, files: &[ProjectFile]) -> Result<(), String> {
             if !bytes.starts_with(signature) || file.expected_content.is_some() {
                 return Err("문서 형식이 올바르지 않거나 기존 문서를 덮어쓰려 했습니다. 새 파일 이름으로 저장하세요.".into());
             }
-        } else if file.bytes.is_some() || ["doc", "pdf", "xlsx", "pptx", "zip", "png", "jpg", "jpeg", "gif", "exe"].contains(&extension.as_str()) {
+        } else if file.bytes.is_some() || ["doc", "pdf", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "epub", "rtf", "hwt", "zip", "rar", "7z", "gz", "tar", "tgz", "bz2", "xz", "zst", "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "ico", "exe", "dll", "msi", "wasm", "class", "jar", "ttf", "woff", "woff2", "mp3", "wav", "flac", "mp4", "webm", "sqlite", "db", "pkl", "pickle", "parquet", "feather", "npy", "npz", "rds", "rda", "sav", "sas7bdat", "dta", "mat"].contains(&extension.as_str()) {
             return Err("이 형식은 UTF-8 텍스트로 저장할 수 없습니다. 전용 변환 도구를 사용하세요.".into());
         }
         let path = checked_path(root, &file.name)?;

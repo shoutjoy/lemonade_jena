@@ -64,8 +64,8 @@ export function codeFiles(content: string): GeneratedFile[] {
 
 export function downloadFiles(value: unknown): GeneratedFile[] {
   return uniqueFiles(validateFiles(value).map(file => {
-    const extension = /\.txt$/i.test(file.name) ? inferredExtension(file.content) : undefined;
-    const normalized = { ...file, name: extension ? file.name.replace(/\.txt$/i, '.' + extension) : file.name };
+    const extension = /\.txt$/i.test(file.name) || !/\.[^/.]+$/.test(file.name) ? inferredExtension(file.content) : undefined;
+    const normalized = { ...file, name: extension ? file.name.replace(/\.txt$/i, '') + '.' + extension : file.name };
     checkGeneratedFormat(normalized.name);
     return normalized;
   }));
@@ -100,7 +100,8 @@ export function filesZip(input: GeneratedFile[]): Uint8Array {
 }
 
 export async function generatedFilesZip(input: GeneratedFile[]): Promise<Uint8Array> {
-  const entries = await Promise.all(validateFiles(uniqueFiles(input)).map(async file => ({ name: file.name, data: await serializeGeneratedFile(file) })));
+  const entries: { name: string; data: Uint8Array }[] = [];
+  for (const file of validateFiles(uniqueFiles(input))) entries.push({ name: file.name, data: await serializeGeneratedFile(file) });
   return zipEntries(entries);
 }
 
@@ -159,7 +160,7 @@ const xml = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 function checkGeneratedFormat(name: string) {
-  if (/\.(doc|pdf|xlsx|pptx|zip|png|jpg|jpeg|gif|exe)$/i.test(name)) throw new Error('이 형식은 텍스트로 생성할 수 없습니다. 전용 변환 도구를 사용하세요.');
+  if (/\.(doc|pdf|xls|xlsx|ppt|pptx|odt|ods|odp|epub|rtf|hwt|zip|rar|7z|gz|tar|tgz|bz2|xz|zst|png|jpg|jpeg|gif|bmp|tif|tiff|webp|ico|exe|dll|msi|wasm|class|jar|ttf|woff|woff2|mp3|wav|flac|mp4|webm|sqlite|db|pkl|pickle|parquet|feather|npy|npz|rds|rda|sav|sas7bdat|dta|mat)$/i.test(name)) throw new Error('이 형식은 텍스트로 생성할 수 없습니다. 전용 변환 도구를 사용하세요.');
 }
 
 export function generatedFileBytes(file: GeneratedFile): Uint8Array {

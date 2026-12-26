@@ -13,8 +13,14 @@
 .code-workspace.is-editor-collapsed aside { width: 100%; border: 0; }
 .code-workspace__dock-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 11px; }
 .code-workspace__dock-controls .btn { padding: 4px 6px; font-size: 11px; }
-.code-workspace__dock-controls label { display: flex; align-items: center; gap: 4px; }
-.code-workspace__dock-controls input[type=range] { width: 75px !important; }
+.code-workspace__resizer { display: flex; align-items: center; justify-content: center; flex: 0 0 12px; min-height: 0; cursor: col-resize; touch-action: none; user-select: none; background: var(--surface-1); border-inline: 1px solid var(--border); box-sizing: border-box; }
+.code-workspace__resizer[hidden] { display: none; }
+.code-workspace__resizer > span { width: 4px; height: 48px; border-radius: 4px; background: var(--text-tertiary); }
+.code-workspace__resizer:hover, .code-workspace__resizer:focus-visible, .code-workspace__resizer.is-resizing { background: var(--accent-soft); outline: none; }
+.code-workspace__resizer:hover > span, .code-workspace__resizer:focus-visible > span, .code-workspace__resizer.is-resizing > span { background: var(--accent); }
+body:has(.code-workspace__resizer.is-resizing) { cursor: col-resize; user-select: none; }
+body:has(.code-workspace__resizer.is-resizing) iframe { pointer-events: none; }
+@media(max-width:760px) { .code-workspace__resizer { display: none; } }
 .code-workspace__project-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .code-workspace__project-actions .btn { padding: 5px 7px; font-size: 11px; }
 .coding-shell:has(> .code-workspace:not([hidden])) .chat:not(.chat--with-logs) { grid-template-columns: 0 minmax(0, 1fr); }
@@ -82,6 +88,9 @@
 .code-workspace__textarea:disabled { opacity: 1; }
 .code-workspace__marked-source { display: block; position: relative; min-width: 100%; width: max-content; min-height: 1.65em; }
 .code-workspace__marked-source > code { position: relative; }
+.code-workspace__multi-selections { position: absolute; inset: 0; color: transparent; pointer-events: none; }
+.code-workspace__multi-selections mark { color: transparent; background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.code-workspace__multi-selections .is-caret { background: transparent; box-shadow: -1px 0 var(--text-primary); }
 .code-workspace__change-marks { position: absolute; inset: 0; pointer-events: none; }
 .code-workspace__change-marks i { position: absolute; left: 0; right: 0; height: 1.65em; background: color-mix(in srgb, var(--accent) 16%, transparent); border-left: 3px solid var(--accent); box-sizing: border-box; }
 .code-workspace__history { flex-shrink: 0; max-height: 160px; overflow: auto; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }

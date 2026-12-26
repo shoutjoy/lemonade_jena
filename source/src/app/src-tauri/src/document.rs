@@ -9,6 +9,8 @@ pub(crate) async fn convert_hancom_document(content: String, format: String) -> 
     }
     #[cfg(windows)]
     {
+        static CONVERSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _conversion = CONVERSION.lock().await;
         use std::{fs, sync::atomic::{AtomicU64, Ordering}, time::Duration};
         static NEXT: AtomicU64 = AtomicU64::new(1);
         struct Temp(std::path::PathBuf);

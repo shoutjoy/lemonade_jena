@@ -9,6 +9,8 @@
     "edit"
   ],
   "appFeatures": [
+    "compact-chat-document-tools",
+    "editor-multi-selection-ctrl-alt-k",
     "accurate-generated-file-extensions",
     "real-docx-export",
     "hancom-hwp-hwpx-export",
@@ -106,7 +108,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "BBAA0C73F447A22697FB457489661BECEE544EC582A9F52618A4C361A75B4093"
+      "sha256": "D448641EB7C35565B0158F28B700387313B7FAB762D11104DBEDE3627C753D59"
     },
     {
       "path": "bin\\lemonade-app.cmd",

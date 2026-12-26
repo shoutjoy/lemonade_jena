@@ -4,7 +4,6 @@ import { createSelectionAgent, parseSelectionEditResult, type SelectionEditResul
 import CodeSelectionAttachment from './CodeSelectionAttachment';
 import { IMPORT_CODE_SELECTION, beginDocumentStream, insertDocument, codeSelectionPrompt, parseCodeSelection, type CodeSelection, type DocumentInsertMode } from '../features/chatHistory/codeSelection';
 import FileDownloadButton from './FileDownloadButton';
-import ProjectWorkspace from './ProjectWorkspace';
 import { useProject } from '../features/chatHistory/projectWorkspace';
 import { PROJECT_FILE_DISCUSSION, openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { activeSkillsPrompt } from '../features/extensions/skills';
@@ -1112,10 +1111,23 @@ const ChatView: React.FC<ChatViewProps> = ({
   modelSelectionEpochRef.current = modelSelectionEpoch;
   const [incomingPrompt] = useState(readBrowserPromptDraft);
   const [inputValue, setInputValue] = useState(incomingPrompt);
+  const [queuedMessages, setQueuedMessages] = useState<Array<{ id: string; conversationId: string; text: string }>>([]);
+  const [queueSending, setQueueSending] = useState(false);
+  const [resumeQueue, setResumeQueue] = useState(false);
   const [pendingCodeSelection, setPendingCodeSelection] = useState<CodeSelection>();
   useEffect(() => { setPendingCodeSelection(undefined); }, [activeId]);
   const project = useProject();
   const [agentFile, setAgentFile] = useState<{ projectId: string; name: string }>();
+  const [documentPanelOpen, setDocumentPanelOpen] = useState(false);
+  const documentToolsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!documentPanelOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!documentToolsRef.current?.contains(event.target as Node)) setDocumentPanelOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [documentPanelOpen]);
   const [documentInput, setDocumentInput] = useState<'off' | 'cursor' | 'append'>('off');
   const [documentPosition, setDocumentPosition] = useState<'cursor' | 'append'>('cursor');
   const [documentStatus, setDocumentStatus] = useState('');
@@ -1284,7 +1296,7 @@ const ChatView: React.FC<ChatViewProps> = ({
     setIncomingPromptDismissals(count => count + 1);
     return true;
   }, [incomingPrompt]);
-  const handleSendRef = useRef<(overrideText?: string, fromBrowserPrompt?: boolean) => Promise<void>>(async () => {});
+  const handleSendRef = useRef<(overrideText?: string, fromBrowserPrompt?: boolean, queued?: boolean) => Promise<void>>(async () => {});
 
   const generatedMediaUrlsRef = useRef<Set<string>>(new Set());
   const trackGeneratedMediaUrl = useCallback((url: string): string => {
@@ -2493,6 +2505,12 @@ const ChatView: React.FC<ChatViewProps> = ({
   const videoStoppable = activeVideoStatus !== undefined
     && !['canceling', 'completed', 'downloading'].includes(activeVideoStatus);
   const isBusy = !!(activeId && selectionFinishingIds.has(activeId)) || researchBusy || isStreaming || capabilityBusy || isLiveRecording || micPreparation !== null || modelPreparation !== null;
+
+  const composerDisabled = isBusy && (!modeSupportsChatCompletions || isLiveRecording || micPreparation !== null);
+  const canQueueMessage = modeSupportsChatCompletions && isBusy && !!activeId && !composerDisabled
+    && !!inputValue.trim() && !pendingImages.length && !pendingAudioFiles.length
+    && !pendingCodeSelection && !branchDraft;
+  const activeQueue = queuedMessages.filter(message => message.conversationId === activeId);
 
   useEffect(() => {
     if (isBusy) setThinkingMenuOpen(false);
@@ -3917,7 +3935,7 @@ ${index}`;
 
   useEffect(() => {
     if (!activeId || !autoContinueIds.has(activeId) || !continuationPrompt || isBusy || continuationLock.current
-      || !continuationModelMatches || !chatConnected) return;
+      || !continuationModelMatches || !chatConnected || activeQueue.length || queueSending) return;
     const last = messages[messages.length - 1];
     const failures = last?.isError || !last?.content.trim() ? (autoNoProgress.current[activeId] || 0) + 1 : 0;
     autoNoProgress.current[activeId] = failures;
@@ -3926,7 +3944,7 @@ ${index}`;
       return;
     }
     void continueResponse();
-  }, [activeId, autoContinueIds, continuationPrompt, continuationKey, isBusy, continuationModelMatches, chatConnected, continueResponse]);
+  }, [activeId, autoContinueIds, continuationPrompt, continuationKey, isBusy, continuationModelMatches, chatConnected, continueResponse, activeQueue.length, queueSending]);
 
   const translateResearchQuery = async (topic: string): Promise<string> => {
     if (!currentModel) throw new Error('검색어 번역에 사용할 모델이 없습니다.');
@@ -3942,11 +3960,19 @@ ${index}`;
     return api.chatCompletionOnce(currentModel, request, { max_tokens: 350, temperature: 0, enable_thinking: false }, AbortSignal.timeout(20000));
   };
 
-  const handleSend = async (overrideText?: string, fromBrowserPrompt = false) => {
+  const handleSend = async (overrideText?: string, fromBrowserPrompt = false, queued = false) => {
+    if (!queued && overrideText === undefined && canQueueMessage) {
+      setQueuedMessages(messages => [...messages, { id: generateId(), conversationId: activeId!, text: inputValue.trim() }]);
+      setInputValue('');
+      requestAnimationFrame(() => inputRef.current?.focus());
+      return;
+    }
+    const sendImages = queued ? [] : pendingImages;
+    const sendAudioFiles = queued ? [] : pendingAudioFiles;
     const requestCloudConfig = captureCloudConfig('chat');
     const text = (overrideText ?? inputValue).trim();
     if (!fromBrowserPrompt && !incomingPrompt && !draftFromBrowserPrompt && isMarkdownExportRequest(text)
-      && !pendingImages.length && !pendingAudioFiles.length) {
+      && !sendImages.length && !sendAudioFiles.length) {
       if (isBusy || researchSendLock.current || branchDraft) return;
       const conversation = conversations.find(c => c.id === activeId);
       if (!conversation?.messages.length) {
@@ -3965,8 +3991,8 @@ ${index}`;
       return;
     }
     const isExternalPrompt = captureBrowserDraftSend(overrideText, fromBrowserPrompt, incomingPrompt, incomingPromptHandledRef.current);
-    const audioFiles = [...pendingAudioFiles];
-    const hasImages = pendingImages.length > 0;
+    const audioFiles = [...sendAudioFiles];
+    const hasImages = sendImages.length > 0;
     const canSubmitContent = currentCapability === 'audio' && !modeSupportsChatCompletions
       ? audioFiles.length > 0
       : currentCapability === 'image'
@@ -3999,7 +4025,7 @@ ${index}`;
     const imageMessageId = generateId();
     let imageIds: string[] | undefined;
     try {
-      if (hasImages) imageIds = imageRegistry.addUploads(convoId, pendingImages.map(image => image.original), imageMessageId!);
+      if (hasImages) imageIds = imageRegistry.addUploads(convoId, sendImages.map(image => image.original), imageMessageId!);
     } catch (error) {
       setImageAttachmentError(friendlyErrorMessage(error));
       return;
@@ -4007,14 +4033,14 @@ ${index}`;
     let userMessage: Message = {
       role: 'user',
       content: text || (audioFiles[0] ? `Audio file: ${audioFiles[0].name}` : ''),
-      codeSelection: !isExternalPrompt && modeSupportsChatCompletions ? pendingCodeSelection : undefined,
-      agentFile: !isExternalPrompt && modeSupportsChatCompletions && !pendingCodeSelection && agentFile?.projectId === project?.id ? agentFile : undefined,
-      images: hasImages ? pendingImages.map(image => image.preview) : undefined,
+      codeSelection: !queued && !isExternalPrompt && modeSupportsChatCompletions ? pendingCodeSelection : undefined,
+      agentFile: !queued && !isExternalPrompt && modeSupportsChatCompletions && !pendingCodeSelection && agentFile?.projectId === project?.id ? agentFile : undefined,
+      images: hasImages ? sendImages.map(image => image.preview) : undefined,
       imageIds,
       imageMessageId,
       audioName: audioFiles[0]?.name,
       model: initialSnapshot,
-      fromBrowserPrompt: isExternalPrompt || draftFromBrowserPrompt || undefined,
+      fromBrowserPrompt: isExternalPrompt || (!queued && draftFromBrowserPrompt) || undefined,
       startsNewContext: (modeSupportsChatCompletions && currentMessages.length > 0 && !isFollowUpRequest(text)) || undefined,
     };
     if (userMessage.startsNewContext) {
@@ -4043,9 +4069,11 @@ ${index}`;
     }
 
     if (overrideText === undefined) setInputValue('');
-    setPendingCodeSelection(undefined);
-    setPendingImages([]);
-    setPendingAudioFiles([]);
+    if (!queued) {
+      setPendingCodeSelection(undefined);
+      setPendingImages([]);
+      setPendingAudioFiles([]);
+    }
     if (!isExternalPrompt) void speakWithPinnedTts(text, 'user');
 
     if (!chatConnected) {
@@ -4252,6 +4280,19 @@ ${index}`;
   // lets memoized completed Markdown messages retain their DOM and selection.
   handleSendRef.current = handleSend;
 
+  const queueFailed = !!activeConvo?.messages.at(-1)?.isError;
+  useEffect(() => {
+    if (!activeId || !activeQueue.length || isBusy || queueSending || researchSendLock.current
+        || !chatConnected || !currentModelSnapshot || branchDraft || !modeSupportsChatCompletions
+        || (queueFailed && !resumeQueue)) return;
+    const next = activeQueue[0];
+    setQueueSending(true);
+    setResumeQueue(false);
+    setQueuedMessages(messages => messages.filter(message => message.id !== next.id));
+    void handleSendRef.current(next.text, false, true).finally(() => setQueueSending(false));
+  }, [activeId, activeQueue, isBusy, queueSending, chatConnected, currentModelSnapshot,
+    branchDraft, modeSupportsChatCompletions, queueFailed, resumeQueue]);
+
   useEffect(() => {
     if (!isVisible || activeId || !incomingPrompt || incomingPromptHandledRef.current || !historyHydrated
         || !chatConnected || !currentModelSnapshot
@@ -4307,7 +4348,7 @@ ${index}`;
         }
       }, 100);
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
@@ -5277,7 +5318,7 @@ ${index}`;
             </button>
           </div>
         )}
-        <div className={`composer__entry${hasComposerSettings ? ' composer__entry--with-settings' : ''}`}>
+        <div className={`composer__entry${hasComposerSettings ? ' composer__entry--with-settings' : ''}${isStreaming || capabilityBusy || researchBusy ? ' composer__entry--generating' : ''}`}>
         {currentCapability === 'image' && (
           <div className="composer__image-settings" aria-label={t('Image generation settings')}>
             <label className="composer__image-setting composer__image-setting--mode">
@@ -6001,7 +6042,7 @@ ${index}`;
             className="composer__attach"
             onMouseDown={event => event.preventDefault()}
             onClick={() => void pasteClipboardText()}
-            disabled={isBusy}
+            disabled={composerDisabled}
             aria-label={t('Paste from clipboard')}
             title={t('Paste from clipboard')}
           >
@@ -6010,12 +6051,12 @@ ${index}`;
           <textarea
             ref={inputRef}
             className="composer__input"
-            placeholder={pendingCodeSelection ? `${pendingCodeSelection.name}의 선택 영역에 적용할 수정 요청…` : composerPlaceholder}
+            placeholder={isBusy && modeSupportsChatCompletions ? '다음 메시지 작성… Enter로 대기열에 추가' : pendingCodeSelection ? `${pendingCodeSelection.name}의 선택 영역에 적용할 수정 요청…` : composerPlaceholder}
             value={inputValue}
             onChange={e => setInputValue(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            disabled={isBusy}
+            disabled={composerDisabled}
             rows={1}
             aria-label={t('Message')}
           />
@@ -6097,9 +6138,15 @@ ${index}`;
               <Icon name={isLiveRecording ? 'stop' : supportsDictation ? 'mic' : 'audio'} size={16} />
             </button>
           )}
+          {modeSupportsChatCompletions && isBusy && (
+            <button type="button" className="composer__send" onClick={() => void handleSend()}
+              disabled={!canQueueMessage} aria-label="대기열에 추가" title="응답이 끝나면 순서대로 전송">
+              <Icon name="send" size={16} />
+            </button>
+          )}
           {isStreaming || videoStoppable ? (
             <button className="composer__stop" onClick={handleStop} aria-label={t('Stop generating')} title={t('Stop')}><Icon name="stop" size={16} /></button>
-          ) : (
+          ) : modeSupportsChatCompletions && isBusy ? null : (
             <button
               className="composer__send"
               onClick={() => handleSend()}
@@ -6109,7 +6156,17 @@ ${index}`;
           )}
         </div>
         </div>
-        {modeSupportsChatCompletions && <ResearchSearch key={activeId || 'new'} draft={inputValue} disabled={isBusy} automatic={automaticResearchOptions} onAutomaticChange={setAutomaticResearchOptions} translateQuery={translateResearchQuery} onAdd={text => setInputValue(value => value + text)} toolbarExtra={<div className="composer__writing-style">
+        {activeQueue.length > 0 && <div className="composer__queue" aria-label="메시지 대기열">
+          <div className="composer__queue-heading" role="status">대기열 {activeQueue.length}개 · 응답이 끝나면 순서대로 전송됩니다.
+            {queueFailed && !isBusy && <button type="button" className="btn btn--ghost" onClick={() => setResumeQueue(true)}>대기열 계속 전송</button>}
+          </div>
+          <ol>{activeQueue.map(message => <li key={message.id}>
+            <span>{message.text}</span>
+            <button type="button" className="btn btn--ghost" aria-label={`대기 메시지 취소: ${message.text}`}
+              onClick={() => setQueuedMessages(messages => messages.filter(item => item.id !== message.id))}>취소</button>
+          </li>)}</ol>
+        </div>}
+        {modeSupportsChatCompletions && <ResearchSearch key={activeId || 'new'} draft={inputValue} disabled={isBusy} automatic={automaticResearchOptions} onAutomaticChange={setAutomaticResearchOptions} translateQuery={translateResearchQuery} onAdd={text => setInputValue(value => value + text)} toolbarExtra={<><div className="composer__writing-style">
           <label>문체 설정
             <select aria-label="문체 설정" value={writingStyle} disabled={isBusy} onChange={event => {
               const style = event.target.value === 'academic' ? 'academic' : 'polite';
@@ -6120,24 +6177,18 @@ ${index}`;
               <option value="academic">학술체 (~이다)</option>
             </select>
           </label>
-        </div>} />}
-          {modeSupportsChatCompletions && (
-            <ContextMeter
-              model={cloudProfile ? null : currentLoadedModel}
-              contextTokens={cloudProfile?.contextTokens}
-              modelInfo={currentEffectiveSettingsModelInfo}
-              usage={displayedContextUsage}
-              responseStats={displayedResponseStats}
-              history={contextHistory}
-              previousUsage={contextUsage}
-              pendingImageCount={supportsChatImageInput && !isCollectionModel(currentKnownModelInfo) ? pendingImages.length : 0}
-              mcpEnabled={useMcp && !toolsUnavailable}
-              mcpServerIds={selectedMcpServerIds}
-              mcpToolNames={selectedMcpToolNames}
-            />
-          )}
-        {modeSupportsChatCompletions && <ProjectWorkspace disabled={isBusy} />}
-        {modeSupportsChatCompletions && <div className="composer__writing-style composer__document-input">
+        </div>
+        <div className="composer__document-tools" ref={documentToolsRef} onKeyDown={event => {
+          if (event.key === 'Escape') {
+            setDocumentPanelOpen(false);
+            documentToolsRef.current?.querySelector<HTMLButtonElement>('.composer__document-trigger')?.focus();
+          }
+        }}>
+          <button type="button" className="btn btn--ghost composer__document-trigger" aria-expanded={documentPanelOpen} aria-controls="chat-document-input-settings" onClick={() => setDocumentPanelOpen(open => !open)}>
+            실시간 입력기{documentInput !== 'off' ? ' · 켜짐' : ''}
+            <Icon name={documentPanelOpen ? 'chevron-up' : 'chevron-down'} size={12} />
+          </button>
+          {documentPanelOpen && <section id="chat-document-input-settings" className="composer__writing-style composer__document-input" aria-label="실시간 입력기 설정">
           <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace()}>문서 열기</button>
           <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ newDocument: true })}>새 문서</button>
           <button type="button" className="btn btn--ghost composer__document-toggle" aria-pressed={documentInput !== 'off'} disabled={isBusy} onClick={() => {
@@ -6153,7 +6204,23 @@ ${index}`;
           }}><option value="cursor">← 커서 위치</option><option value="append">문서 맨 아래</option></select></label>
           <small>Explorer에서 연 문서에 답변만 실시간으로 입력합니다. 생성 중지는 채팅의 중지 버튼, 저장은 Ctrl+S.</small>
           {documentStatus && <span role="status">{documentStatus}</span>}
-        </div>}
+          </section>}
+        </div></>} />}
+          {modeSupportsChatCompletions && (
+            <ContextMeter
+              model={cloudProfile ? null : currentLoadedModel}
+              contextTokens={cloudProfile?.contextTokens}
+              modelInfo={currentEffectiveSettingsModelInfo}
+              usage={displayedContextUsage}
+              responseStats={displayedResponseStats}
+              history={contextHistory}
+              previousUsage={contextUsage}
+              pendingImageCount={supportsChatImageInput && !isCollectionModel(currentKnownModelInfo) ? pendingImages.length : 0}
+              mcpEnabled={useMcp && !toolsUnavailable}
+              mcpServerIds={selectedMcpServerIds}
+              mcpToolNames={selectedMcpToolNames}
+            />
+          )}
         <div className="composer__hint">{composerHint}</div>
         {toolsUnavailable && (
           <div className="composer__hint" role="status">

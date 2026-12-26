@@ -5,6 +5,7 @@ import FilePathMenu, { projectLocation, type FilePathTarget } from './FilePathMe
 import ProjectFileTree from './ProjectFileTree';
 import EditorSearch from './EditorSearch';
 import { changedLines, createHistory, recordEdit, moveHistory, readHistory, writeHistory, listHistories, type EditorHistory } from '../features/chatHistory/editorHistory';
+import { mirrorInput, selectOccurrences, type MultiSelection } from '../features/chatHistory/multiSelection';
 import { editLines, type EditorEdit } from '../features/chatHistory/editorCommands';
 import MarkdownMessage from './MarkdownMessage';
 import { compressSelection, DOCUMENT_EDIT, IMPORT_CODE_SELECTION, IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, REPLACE_CODE_SELECTION, type CodeSelection, type CodeReplacement, type DocumentEdit } from '../features/chatHistory/codeSelection';
@@ -66,10 +67,17 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const [editorOpen, setEditorOpen] = useState(true);
   const [folderName, setFolderName] = useState('');
   const [width, setWidth] = useState(60);
+  const [resizing, setResizing] = useState(false);
+  const resizeStart = useRef<{ x: number; width: number; containerWidth: number } | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'code' | 'edit' | 'preview'>('code');
   const [documentZoom, setDocumentZoom] = useState(100);
+  const [multiSelection, setMultiSelection] = useState<(MultiSelection & { tabId: number }) | null>(null);
+  const composing = useRef(false);
+  const multiRef = useRef(multiSelection);
+  multiRef.current = multiSelection;
+  const clearMultiSelection = () => { multiRef.current = null; setMultiSelection(null); };
   const [search, setSearch] = useState<{ replace: boolean; seed: string; request: number } | null>(null);
   const [newName, setNewName] = useState('');
   const [preview, setPreview] = useState('');
@@ -105,7 +113,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     for (const file of tabs) {
       const saved = histories.current.get(file.id);
       if (saved) {
-        if (saved.content !== file.content) persistHistory(file.id, recordEdit(saved, file.content));
+        if (saved.content !== file.content && !(composing.current && multiRef.current?.tabId === file.id)) persistHistory(file.id, recordEdit(saved, file.content));
       } else if (!loadingHistory.current.has(file.id)) {
         loadingHistory.current.add(file.id);
         // Project paths survive reconnects. Imported files get isolated identities to avoid same-name collisions.
@@ -126,6 +134,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   }, [tabs]);
   const restoreRevision = (next: EditorHistory, message: string) => {
     if (!tab || locked) return;
+    clearMultiSelection();
     const before = tab.content.replace(/\r\n/g, '\n');
     const content = next.content.replace(/\r\n/g, '\n');
     let end = before.length, nextEnd = content.length;
@@ -149,13 +158,58 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
 
   const openSearch = (replace: boolean) => {
     if (!tab) return;
+    clearMultiSelection();
     rememberPosition();
     const saved = positions.current.get(tab.id);
     const seed = saved?.content === tab.content ? tab.content.slice(saved.start, saved.end).replace(/\r\n/g, '\n') : '';
     setEditorOpen(true); setMode('edit');
     setSearch(current => ({ replace, seed, request: (current?.request ?? 0) + 1 }));
   };
+  const selectAllOccurrences = () => {
+    if (!tab || locked) return;
+    rememberPosition();
+    const editor = editorRef.current;
+    const saved = positions.current.get(tab.id);
+    const content = tab.content.replace(/\r\n/g, '\n');
+    const start = mode === 'edit' && editor ? editor.selectionStart : tab.content.slice(0, saved?.start ?? 0).replace(/\r\n/g, '\n').length;
+    const end = mode === 'edit' && editor ? editor.selectionEnd : tab.content.slice(0, saved?.end ?? 0).replace(/\r\n/g, '\n').length;
+    const selection = selectOccurrences(content, start, end);
+    if (!selection) { setStatus('선택할 단어나 문자열에 커서를 놓아 주세요.'); return; }
+    setEditorOpen(true); setMode('edit'); setSearch(null);
+    const next = { ...selection, tabId: tab.id };
+    multiRef.current = next; setMultiSelection(next);
+    const primary = selection.ranges[selection.primary];
+    pendingSelection.current = { ...primary, content, tabId: tab.id, direction: 'none' };
+    setStatus(`${selection.ranges.length}곳을 선택했습니다. 입력하면 함께 수정됩니다. Esc로 다중 선택을 해제합니다.`);
+  };
+  useEffect(() => {
+    if (multiRef.current && (multiRef.current.tabId !== tab?.id || !open || !visible || !editorOpen)) clearMultiSelection();
+  }, [tab?.id, open, visible, editorOpen]);
+  useEffect(() => { if (mode !== 'edit') clearMultiSelection(); }, [mode]);
+  useEffect(() => {
+    if (!composing.current && multiRef.current && (locked || multiRef.current.content !== tab?.content.replace(/\r\n/g, '\n'))) clearMultiSelection();
+  }, [tab?.content, locked]);
+  const handleEditorInput = (value: string, start: number, end: number) => {
+    if (!tab) return;
+    if (composing.current) {
+      const content = tab.content.includes('\r\n') ? value.replace(/\n/g, '\r\n') : value;
+      setTabs(current => current.map(file => file.id === tab.id ? { ...file, content } : file));
+      return;
+    }
+    const session = multiRef.current;
+    const mirrored = session && session.tabId === tab.id ? mirrorInput(session, value) : null;
+    const nextValue = mirrored?.content ?? value;
+    if (mirrored) {
+      const next = { ...mirrored, tabId: tab.id };
+      multiRef.current = next; setMultiSelection(next);
+      pendingSelection.current = { ...mirrored.ranges[mirrored.primary], content: nextValue, tabId: tab.id, direction: 'none' };
+    } else clearMultiSelection();
+    const content = tab.content.includes('\r\n') ? nextValue.replace(/\n/g, '\r\n') : nextValue;
+    positions.current.set(tab.id, { content, start: sourceOffset(content, start), end: sourceOffset(content, end) });
+    setTabs(current => current.map(file => file.id === tab.id ? { ...file, content } : file));
+  };
   const applyEditorEdit = (edit: EditorEdit) => {
+    clearMultiSelection();
     const editor = editorRef.current;
     if (!tab || !editor || locked) return;
     const direction = editor.selectionDirection;
@@ -183,7 +237,8 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     const top = (edit.content.slice(0, edit.start).split('\n').length - 1) * lineHeight;
     if (top < editor.scrollTop || top + lineHeight > editor.scrollTop + editor.clientHeight) editor.scrollTop = Math.max(0, top - editor.clientHeight / 2);
     syncEditorScroll();
-  }, [tab?.content, tab?.id, mode]);
+    if (multiRef.current) editor.focus({ preventScroll: true });
+  }, [tab?.content, tab?.id, mode, multiSelection]);
 
   const rememberPosition = () => {
     if (!tab || mode === 'preview') return;
@@ -530,7 +585,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   }, []);
 
   useEffect(() => { setPathTarget(null); }, [open, visible, project]);
-  return <section onContextMenu={event => {
+  return <><section onContextMenu={event => {
     const element = (event.target as HTMLElement).closest<HTMLElement>('[data-copy-path]');
     if (!element?.dataset.copyPath) return;
     event.preventDefault(); event.stopPropagation();
@@ -538,6 +593,9 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     setPathTarget({ path: element.dataset.copyPath, relative: element.dataset.relativePath === 'true', x: event.clientX || rect.left, y: event.clientY || rect.bottom, element });
   }} id="code-workspace-panel" role="region" hidden={!open || !visible} className={`code-workspace code-workspace--docked${explorerOpen ? '' : ' is-explorer-collapsed'}${editorOpen ? '' : ' is-editor-collapsed'}`} aria-label="코드 작업실" style={{ flexBasis: editorOpen ? `${width}%` : explorerOpen ? '260px' : '64px' }} onKeyDown={event => {
     if (event.nativeEvent.isComposing) return;
+    if (event.ctrlKey && event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k' && tab && !(event.target instanceof HTMLInputElement)) {
+      event.preventDefault(); event.stopPropagation(); selectAllOccurrences(); return;
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase()) && tab && !(event.target instanceof HTMLInputElement)) {
       event.preventDefault(); event.stopPropagation(); undo(event.key.toLowerCase() === 'y' || event.shiftKey); return;
     }
@@ -553,7 +611,6 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     <div className="code-workspace__dock-controls">
       <button type="button" className="btn btn--ghost" aria-expanded={explorerOpen} onClick={() => { if (explorerOpen && !editorOpen) setEditorOpen(true); setExplorerOpen(current => !current); }}>{explorerOpen ? 'Explorer 접기' : 'Explorer 펼치기'}</button>
       <button type="button" className="btn btn--ghost" aria-expanded={editorOpen} onClick={() => { if (editorOpen && !explorerOpen) setExplorerOpen(true); setEditorOpen(current => !current); }}>{editorOpen ? '편집기 접기' : '편집기 펼치기'}</button>
-      {editorOpen && <label>너비<input type="range" aria-label="작업실 너비" min="40" max="75" value={width} onChange={event => setWidth(Number(event.target.value))} /></label>}
     </div>
     <div className="code-workspace__layout">
       <aside ref={explorerRef} hidden={!explorerOpen}>
@@ -612,6 +669,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
               if (history) { persistHistory(tab.id, { ...recordEdit(history, tab.content), baseline: tab.content }); setStatus('변경을 확정했습니다. 이전 원본과 Undo 기록은 유지됩니다. 디스크 저장은 Ctrl+S를 누르세요.'); }
             }}>변경 확정</button>
             <button type="button" className="btn btn--ghost" disabled={locked || !history} aria-expanded={historyOpen} onClick={() => setHistoryOpen(current => !current)}>편집 이력 · 복구</button>
+            <button type="button" className="btn btn--ghost" disabled={locked || mode === 'preview'} onMouseDown={event => event.preventDefault()} onClick={selectAllOccurrences}>같은 항목 모두 선택 (Ctrl+Alt+K)</button>
             <button type="button" className="btn btn--ghost" onClick={() => openSearch(false)}>찾기 (Ctrl+F)</button>
             <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => openSearch(true)}>바꾸기 (Ctrl+H)</button>
             {isHtml && <button type="button" className="btn btn--ghost" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>HTML 미리보기</button>}
@@ -644,13 +702,18 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
           </div> : <div className="code-workspace__code-area">
             <pre className="code-workspace__numbers" aria-hidden="true" ref={numbersRef}>{numbers}</pre>
             {mode === 'edit' ? <div className="code-workspace__edit-layer">
-              <pre aria-hidden="true" ref={highlightRef} className="code-workspace__source code-workspace__highlight"><span className="code-workspace__marked-source">{shaded}<code className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted + '\n' }} /></span></pre>
-              <textarea aria-label="코드 파일 내용" className="code-workspace__textarea" wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" ref={editorRef} disabled={locked} value={tab.content} onSelect={rememberPosition} onBlur={rememberPosition} onScroll={syncEditorScroll} onChange={event => {
-              const content = tab.content.includes('\r\n') ? event.target.value.replace(/\n/g, '\r\n') : event.target.value;
-              positions.current.set(tab.id, { content, start: sourceOffset(content, event.target.selectionStart), end: sourceOffset(content, event.target.selectionEnd) });
-              setTabs(current => current.map(file => file.id === tab.id ? { ...file, content } : file));
+              <pre aria-hidden="true" ref={highlightRef} className="code-workspace__source code-workspace__highlight"><span className="code-workspace__marked-source">{shaded}{multiSelection && multiSelection.tabId === tab.id && multiSelection.content === tab.content.replace(/\r\n/g, '\n') && <span className="code-workspace__multi-selections">{multiSelection.ranges.map((range, index) => <React.Fragment key={index}>{multiSelection.content.slice(index ? multiSelection.ranges[index - 1].end : 0, range.start)}<mark className={range.start === range.end ? 'is-caret' : undefined}>{multiSelection.content.slice(range.start, range.end)}</mark></React.Fragment>)}</span>}<code className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted + '\n' }} /></span></pre>
+              <textarea aria-label="코드 파일 내용" className="code-workspace__textarea" wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" ref={editorRef} disabled={locked} value={tab.content} onPointerDown={clearMultiSelection} onSelect={rememberPosition} onBlur={rememberPosition} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={event => { composing.current = false; handleEditorInput(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd); }} onScroll={syncEditorScroll} onChange={event => {
+              handleEditorInput(event.target.value, event.target.selectionStart, event.target.selectionEnd);
             }} onKeyDown={event => {
               if (event.nativeEvent.isComposing || locked) return;
+              if (multiRef.current && (event.key === 'Escape' || ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key) || ((event.ctrlKey || event.metaKey) && ['a', 'f', 'h'].includes(event.key.toLowerCase())))) {
+                clearMultiSelection();
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setStatus('다중 선택을 해제했습니다.'); return; }
+              }
+              if (event.key === 'Tab' && multiRef.current) {
+                event.preventDefault(); document.execCommand('insertText', false, '  '); return;
+              }
               if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && (!event.shiftKey || event.key === 'ArrowDown')) {
                 event.preventDefault(); event.stopPropagation();
                 const target = event.currentTarget;
@@ -669,5 +732,41 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     </div>
     {pathTarget && <FilePathMenu target={pathTarget} onClose={closePathMenu} onStatus={setStatus} />}
     <div className="code-workspace__status" role="status">{status}</div>
-  </section>;
+  </section>
+    <div className={`code-workspace__resizer${resizing ? ' is-resizing' : ''}`} hidden={!open || !visible || !editorOpen}
+      role="separator" aria-label="작업실 너비 조절" aria-orientation="vertical" aria-controls="code-workspace-panel"
+      aria-valuemin={40} aria-valuemax={75} aria-valuenow={Math.round(width)} aria-valuetext={`${Math.round(width)}%`}
+      tabIndex={0} title="좌우로 드래그하여 너비 조절 · 방향키로 조절 · 두 번 클릭하여 초기화"
+      onPointerDown={event => {
+        if (event.button !== 0) return;
+        const handle = event.currentTarget;
+        const panel = handle.previousElementSibling;
+        const container = handle.parentElement;
+        if (!panel || !container) return;
+        event.preventDefault();
+        handle.focus({ preventScroll: true });
+        handle.setPointerCapture(event.pointerId);
+        resizeStart.current = { x: event.clientX, width: panel.getBoundingClientRect().width, containerWidth: container.getBoundingClientRect().width };
+        setResizing(true);
+      }}
+      onPointerMove={event => {
+        const start = resizeStart.current;
+        if (!start || !event.currentTarget.hasPointerCapture(event.pointerId) || !start.containerWidth) return;
+        setWidth(Math.max(40, Math.min(75, (start.width + event.clientX - start.x) / start.containerWidth * 100)));
+      }}
+      onPointerUp={event => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+        resizeStart.current = null;
+        setResizing(false);
+      }}
+      onPointerCancel={() => { resizeStart.current = null; setResizing(false); }}
+      onLostPointerCapture={() => { resizeStart.current = null; setResizing(false); }}
+      onDoubleClick={() => setWidth(60)}
+      onKeyDown={event => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const step = event.shiftKey ? 5 : 1;
+        setWidth(current => event.key === 'Home' ? 40 : event.key === 'End' ? 75 : Math.max(40, Math.min(75, current + (event.key === 'ArrowRight' ? step : -step))));
+      }}><span aria-hidden="true" /></div>
+  </>;
 }

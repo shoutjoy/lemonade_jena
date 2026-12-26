@@ -1834,6 +1834,74 @@ input[type="checkbox"]:disabled {
   background: transparent;
 }
 
+.composer__entry {
+  position: relative;
+  isolation: isolate;
+  max-width: var(--max-content-width);
+  margin: 4px auto 12px;
+  background: var(--surface-raised);
+  border: 1px solid color-mix(in srgb, var(--accent-fg) 28%, var(--border));
+  border-radius: var(--radius-xl);
+  box-shadow: 0 5px 18px rgb(0 0 0 / 14%), inset 0 1px 0 rgb(255 255 255 / 5%);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+[data-theme="light"] .composer__entry {
+  background: #fff;
+  border-color: #c8bea6;
+  box-shadow: 0 5px 18px rgb(80 65 30 / 9%), 0 1px 3px rgb(80 65 30 / 6%);
+}
+
+.composer__entry:focus-within {
+  border-color: var(--accent-fg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent),
+              0 6px 20px rgb(0 0 0 / 12%);
+}
+
+.composer__entry > .composer__bar,
+.composer__entry > .composer__bar:focus-within,
+[data-theme="light"] .composer__entry > .composer__bar,
+[data-theme="light"] .composer__entry > .composer__bar:focus-within {
+  max-width: none;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  min-height: 64px;
+}
+
+.composer__entry::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 2px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: -18px 3px 30px 2px rgb(245 190 56 / 55%),
+               18px 3px 30px 2px rgb(68 190 174 / 38%);
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+
+.composer__entry--generating::before {
+  opacity: 0.75;
+  animation: composer-backlight 3.2s ease-in-out infinite;
+}
+
+.composer__entry--generating {
+  border-color: color-mix(in srgb, #d3aa42 65%, var(--border));
+}
+
+@keyframes composer-backlight {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer__entry,
+  .composer__entry::before { transition: none; }
+  .composer__entry--generating::before { animation: none; opacity: 0.65; }
+}
+
 .composer__input {
   flex: 1 1 auto;
   min-width: 0;

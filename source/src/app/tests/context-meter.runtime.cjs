@@ -101,7 +101,7 @@ assert.equal(partial.completionTokens, null, 'unknown answer tokens must not sil
 
 // Usage stays visible below the input and research controls.
 const chat = fs.readFileSync(path.join(root, 'src/components/ChatView.tsx'), 'utf8');
-assert.match(chat, /<ContextMeter[\s\S]{0,200}model=\{cloudProfile \? null : currentLoadedModel\}[\s\S]{0,200}usage=\{displayedContextUsage\}[\s\S]{0,550}\/>[\s\S]{0,90}\{modeSupportsChatCompletions && <ProjectWorkspace/);
+assert.match(chat, /<ContextMeter[\s\S]{0,200}model=\{cloudProfile \? null : currentLoadedModel\}[\s\S]{0,200}usage=\{displayedContextUsage\}[\s\S]{0,550}\/>/);
 assert.match(chat, /message\.model\?\.name\?\.toLowerCase\(\) === currentModel\.toLowerCase\(\)/);
 const hook = fs.readFileSync(path.join(root, 'src/hooks/useChatStreaming.ts'), 'utf8');
 assert.match(hook, /complete\(model, requestMessages,[\s\S]{0,190}includeUsage: true/);

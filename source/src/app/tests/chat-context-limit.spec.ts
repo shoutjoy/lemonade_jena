@@ -335,3 +335,45 @@ test('response statistics below the input distinguish reasoning from answer toke
   await expect(stats).toContainText('추론 10 tok');
   await expect(stats).toContainText('답변 20 tok');
 });
+
+
+test('chat footer aligns with input and folds document tools next to writing style', async ({ page }) => {
+  await mockVisionModel(page);
+  await page.goto('/');
+  await expect(page.locator('.composer__input')).toHaveAttribute('placeholder', /Message Qwen3/);
+  await expect(page.locator('.composer .project-workspace')).toHaveCount(0);
+  await expect(page.locator('.composer').getByText('코드 작업실 열기', { exact: true })).toHaveCount(0);
+  const trigger = page.locator('.composer__document-trigger');
+  const panel = page.getByRole('region', { name: '실시간 입력기 설정' });
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel).toHaveCount(0);
+  const style = await page.getByRole('combobox', { name: '문체 설정', exact: true }).boundingBox();
+  const button = await trigger.boundingBox();
+  expect(button!.x).toBeGreaterThan(style!.x + style!.width);
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await panel.locator('.composer__document-toggle').click();
+  await panel.getByRole('combobox', { name: '문서 실시간 입력 위치' }).selectOption('append');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toContainText('켜짐');
+  await trigger.click();
+  await expect(panel.getByRole('combobox', { name: '문서 실시간 입력 위치' })).toHaveValue('append');
+  await page.locator('.composer__response-stats').click();
+  await expect(panel).toHaveCount(0);
+  for (const width of [1920, 1280, 740]) {
+    await page.setViewportSize({ width, height: 900 });
+    const input = await page.locator('.composer__bar').boundingBox();
+    const stats = await page.locator('.composer__response-stats').boundingBox();
+    expect(Math.abs(stats!.x - input!.x)).toBeLessThan(2);
+    expect(Math.abs(stats!.width - input!.width)).toBeLessThan(2);
+    await trigger.click();
+    const bounds = await panel.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+    await trigger.click();
+  }
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.screenshot({ path: 'test-results/chat-footer-folded.png' });
+});
