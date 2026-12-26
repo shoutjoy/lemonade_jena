@@ -59,7 +59,7 @@ function Find-LemonadeInstallation {
 
 function Stop-LemonadeAt([string]$Root) {
     $prefix = [IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
-    foreach ($process in @(Get-Process -Name 'lemonade-app','LemonadeServer','lemonade-server' -ErrorAction SilentlyContinue)) {
+    foreach ($process in @(Get-Process -Name 'lemonade-app','LemonadeServer','lemonade-server','LemonadeBridge' -ErrorAction SilentlyContinue)) {
         if ($process.Path -and $process.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
             Stop-Process -Id $process.Id -Force -ErrorAction Stop
             $process.WaitForExit(15000) | Out-Null
@@ -81,5 +81,16 @@ function Restore-LemonadeFiles($State, [string]$BackupDirectory) {
         if ($link.existed) {
             Copy-Item -LiteralPath (Get-SafePath (Join-Path $BackupDirectory 'shortcuts') $link.name) -Destination $target -Force
         } elseif (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+    }
+    if ($State.PSObject.Properties.Name -contains 'bridgeRegistrations') {
+        foreach ($entry in @($State.bridgeRegistrations)) {
+            if ($entry.browser -notin @('Google\Chrome', 'Microsoft\Edge')) { throw 'Invalid browser registration backup.' }
+            $key = "HKCU:\Software\$($entry.browser)\NativeMessagingHosts\com.lemonade.jena.bridge"
+            if ($entry.existed) {
+                New-Item -Path $key -Force | Out-Null
+                if ($null -eq $entry.value) { (Get-Item -LiteralPath $key).DeleteValue('', $false) }
+                else { Set-Item -LiteralPath $key -Value $entry.value }
+            } elseif (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Force }
+        }
     }
 }

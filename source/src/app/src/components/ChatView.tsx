@@ -1,5 +1,7 @@
 import ExternalAnswerDialog from './ExternalAnswerDialog';
-import { captureExternalTarget, beginExternalOutput, sendExternalAnswer, type ExternalTarget, type OutputSession } from '../features/chatHistory/externalOutput';
+import DocumentBridgePanel from './DocumentBridgePanel';
+import { beginExternalOutput, sendExternalAnswer, loadBridgeBinding, saveBridgeBinding, stopExternalOutputs, bridgeStatus, type BridgeBinding as ExternalTarget, type OutputSession } from '../features/chatHistory/documentBridge';
+import type { BridgeFormat } from '../features/chatHistory/bridgeFormatting';
 import GeneratedFiles from './GeneratedFiles';
 import SelectionEditResult from './SelectionEditResult';
 import { createSelectionAgent, parseSelectionEditResult, type SelectionEditResult as SelectionEdit } from '../tools/selectionAgent';
@@ -1131,16 +1133,15 @@ const ChatView: React.FC<ChatViewProps> = ({
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [documentPanelOpen]);
   const [outputDestination, setOutputDestination] = useState<'internal' | 'external'>('internal');
-  const [externalMode, setExternalMode] = useState<'off' | 'stream' | 'complete'>('complete');
-  const [externalTarget, setExternalTarget] = useState<ExternalTarget>();
+  const [externalMode, setExternalMode] = useState<'off' | 'stream' | 'complete'>('off');
+  const [externalTarget, setExternalTarget] = useState<ExternalTarget | undefined>(() => loadBridgeBinding());
   const [capturingExternal, setCapturingExternal] = useState(false);
-  const [externalPointUsed, setExternalPointUsed] = useState(false);
-  const [captureSeconds, setCaptureSeconds] = useState(0);
-  useEffect(() => {
-    if (!capturingExternal || captureSeconds <= 0) return;
-    const timer = window.setTimeout(() => setCaptureSeconds(seconds => Math.max(0, seconds - 1)), 1000);
-    return () => window.clearTimeout(timer);
-  }, [capturingExternal, captureSeconds]);
+  const [bridgeFormat, setBridgeFormat] = useState<BridgeFormat>('rich');
+  const selectExternalBinding = useCallback((binding?: ExternalTarget) => {
+    setExternalTarget(binding); saveBridgeBinding(binding);
+    if (!binding) setExternalMode('off');
+    if (binding) { saveChatHistoryPreference(true); setAgentFile(undefined); setPendingCodeSelection(undefined); }
+  }, []);
   const [documentInput, setDocumentInput] = useState<'off' | 'cursor' | 'append'>('off');
   const [documentPosition, setDocumentPosition] = useState<'cursor' | 'append'>('cursor');
   const [documentStatus, setDocumentStatus] = useState('');
@@ -1156,25 +1157,41 @@ const ChatView: React.FC<ChatViewProps> = ({
     return () => window.removeEventListener(CHAT_DOCUMENT_CREATED, enableDocumentInput);
   }, [documentPosition]);
   const [selectedExternalAnswer, setSelectedExternalAnswer] = useState<string | null>(null);
-  const reserveExternalPoint = async () => {
-    setCapturingExternal(true); setCaptureSeconds(5); setExternalTarget(undefined); setExternalPointUsed(false);
-    setDocumentStatus('외부 문서의 입력 지점을 클릭하고 5초 동안 마우스를 그대로 두세요. 지정 후 레모네이드로 돌아옵니다.');
-    try {
-      const target = await captureExternalTarget(); setExternalTarget(target); saveChatHistoryPreference(true);
-      setAgentFile(undefined); setPendingCodeSelection(undefined);
-      setDocumentStatus('P1 예약 완료 · 대상 창을 확인한 뒤 답변을 보내세요.');
-    } catch (error) { setDocumentStatus(error instanceof Error ? error.message : String(error)); }
-    finally { setCapturingExternal(false); setCaptureSeconds(0); }
-  };
   const sendSelectedExternalAnswer = async () => {
-    if (selectedExternalAnswer === null || !externalTarget || externalPointUsed || capturingExternal || isBusy) return;
-    setCapturingExternal(true); setExternalPointUsed(true); saveChatHistoryPreference(true);
-    setDocumentStatus('선택한 답변을 외부 문서에 입력합니다. 대상 창에서 기다려 주세요.');
+    if (selectedExternalAnswer === null || !externalTarget || capturingExternal || isBusy) return;
+    setCapturingExternal(true); saveChatHistoryPreference(true);
+    setDocumentStatus('선택한 답변을 연결된 AI 작성 영역에 보냅니다.');
     try {
-      await sendExternalAnswer(externalTarget, selectedExternalAnswer);
-      setDocumentStatus('선택한 답변을 외부 문서에 넣었습니다. 내부에도 저장했습니다. 외부 문서에서 확인 후 Ctrl+S로 저장하세요.');
+      const result = await sendExternalAnswer(externalTarget, selectedExternalAnswer, bridgeFormat);
+      setDocumentStatus(result.warning || (result.documentSaved ? '선택한 답변을 파일에 저장했습니다. 앱 내부 원문도 보관합니다.' : '선택한 답변을 외부 문서에 넣었습니다. 내부에도 저장했습니다. 문서 파일 저장은 대상 앱에서 확인하세요.'));
     } catch (error) { setDocumentStatus(error instanceof Error ? error.message : String(error)); }
     finally { setCapturingExternal(false); }
+  };
+  const [bridgeStarting, setBridgeStarting] = useState(false);
+  const externalOutputOn = outputDestination === 'external' && externalMode !== 'off' && !!externalTarget?.connected;
+  const externalLiveOn = outputDestination === 'external' && externalMode === 'stream' && !!externalTarget?.connected;
+  const startExternalLive = async () => {
+    setOutputDestination('external');
+    setBridgeStarting(true);
+    try {
+      const state = await bridgeStatus();
+      const live = state.bindings.find(binding => binding.id === externalTarget?.id && binding.connected);
+      if (!live) {
+        selectExternalBinding(undefined); setDocumentPanelOpen(true);
+        setDocumentStatus('먼저 대상 문서를 선택해 작성 위치를 연결한 뒤 ‘외부 실시간 작성 시작’을 누르세요.');
+        return;
+      }
+      selectExternalBinding(live); setExternalMode('stream'); saveChatHistoryPreference(true);
+      setDocumentInput('off'); setAgentFile(undefined); setPendingCodeSelection(undefined);
+      setDocumentPanelOpen(false); setSelectedExternalAnswer(null);
+      setDocumentStatus('외부 실시간 작성 켜짐 · 다음 질문부터 연결한 문서에 답변을 함께 작성합니다.');
+    } catch (error) { setDocumentPanelOpen(true); setDocumentStatus(String(error)); }
+    finally { setBridgeStarting(false); }
+  };
+  const stopExternalLive = async () => {
+    setExternalMode('off');
+    try { await stopExternalOutputs(); setDocumentStatus('외부 실시간 작성 꺼짐 · 내부 답변은 계속 생성하고 저장합니다.'); }
+    catch (error) { setDocumentStatus(`자동 전송을 껐습니다. 전송 상태를 확인하세요: ${String(error)}`); }
   };
   const selectionAgents = useRef(new Map<string, ReturnType<typeof createSelectionAgent>>());
   const [selectionFinishingIds, setSelectionFinishingIds] = useState<Set<string>>(() => new Set());
@@ -2471,7 +2488,7 @@ const ChatView: React.FC<ChatViewProps> = ({
     const documentStream = documentStreams.current.get(convoId);
     documentStreams.current.delete(convoId);
     if (documentStream) void (documentStream.finish ? documentStream.finish(stats.content) : documentStream.update(stats.content)).then(() => {
-      documentStream.end(); setDocumentStatus(documentStream.finish ? 'P1 전송 완료 · 대상 문서를 저장하세요. 다음 전송 전에 새 지점을 지정하세요.' : '문서 입력 완료 · 편집기에서 확인 후 저장하세요.');
+      documentStream.end(); setDocumentStatus(documentStream.warning || (documentStream.documentSaved ? '답변을 파일에 저장했습니다. 작성 영역 연결과 내부 원문도 유지됩니다.' : documentStream.finish ? '브릿지 전송 완료 · 작성 영역 연결은 유지됩니다. 열린 문서의 파일 저장은 대상 앱에서 확인하세요.' : '문서 입력 완료 · 편집기에서 확인 후 저장하세요.'));
     }).catch(error => { documentStream.end(); setDocumentStatus(String(error)); });
     const model = streamModelsRef.current[convoId] || null;
     delete streamModelsRef.current[convoId];
@@ -3924,9 +3941,8 @@ ${index}`;
       try {
         if (!externalTarget) throw new Error('외부 입력 위치를 먼저 지정하세요.');
         saveChatHistoryPreference(true);
-        documentStreams.current.set(convoId, await beginExternalOutput(externalTarget, externalMode));
-        setExternalPointUsed(true);
-        setDocumentStatus('P1 전송 예약됨 · 답변이 준비되면 지정한 창과 입력 지점으로 자동 이동합니다. 전송 중에는 대상 문서를 조작하지 마세요.');
+        documentStreams.current.set(convoId, await beginExternalOutput(externalTarget, externalMode, bridgeFormat));
+        setDocumentStatus('연결된 문서 브릿지로 답변을 전송합니다. 앱 내부에도 저장합니다.');
       } catch (error) { setDocumentStatus(String(error)); }
     }
     if (!selectionAgent && outputDestination === 'internal' && documentInput !== 'off') {
@@ -3947,7 +3963,7 @@ ${index}`;
     canUseAudioInput,
     persistMcpEnabled,
     project,
-    documentInput, outputDestination, externalMode, externalTarget,
+    documentInput, outputDestination, externalMode, externalTarget, bridgeFormat,
     selectedMcpServerIds,
     selectedMcpToolNames,
     hasImageTools,
@@ -4017,9 +4033,9 @@ ${index}`;
 
   const handleSend = async (overrideText?: string, fromBrowserPrompt = false, queued = false) => {
     if (capturingExternal) return;
-    if (modeSupportsChatCompletions && outputDestination === 'external' && externalMode !== 'off' && (!externalTarget || externalPointUsed)) {
+    if (modeSupportsChatCompletions && outputDestination === 'external' && externalMode !== 'off' && (!externalTarget || !externalTarget.connected)) {
       setDocumentPanelOpen(true);
-      setDocumentStatus('먼저 ① P1 입력 지점 지정을 눌러 외부 문서의 입력 위치를 예약하세요. 질문 내용은 그대로 유지됩니다.');
+      setDocumentStatus('문서 브릿지에서 대상 문서나 웹 입력 칸을 먼저 연결하세요. 질문 내용은 그대로 유지됩니다.');
       return;
     }
     if (!queued && overrideText === undefined && canQueueMessage) {
@@ -5035,7 +5051,7 @@ ${index}`;
                   onResendUser={msg.role === 'user' && i > lastVideoJobIndex ? () => void handleResendQuestion(i) : undefined}
                   onDeleteUser={msg.role === 'user' && i > lastVideoJobIndex ? () => handleDeleteQuestion(i) : undefined}
                   actionsDisabled={isBusy || capturingExternal}
-                  onExternalInsert={content => { setSelectedExternalAnswer(content); setDocumentPanelOpen(false); setDocumentStatus('선택한 답변을 외부 문서에 보냅니다. 입력 지점을 지정한 뒤 보내기 버튼을 누르세요.'); }}
+                  onExternalInsert={content => { setSelectedExternalAnswer(content); setDocumentPanelOpen(false); setDocumentStatus('문서 브릿지에 연결하고 선택한 답변을 보내세요. 작성 위치는 문서 API로 유지합니다.'); }}
                   onContinue={!msg.selectionEdit && !msg.codeSelection && !messages.slice(0, i).reverse().find(message => message.role === 'user')?.codeSelection && i === messages.length - 1 && msg.role === 'assistant' && !msg.isError && msg.content.trim()
                     && !msg.generatedImages?.length && !msg.audioUrl && !msg.videoUrl && !msg.model3dUrl && modeSupportsChatCompletions
                     && continuationModelMatches && chatConnected ? () => void continueResponse(false, true) : undefined}
@@ -6228,6 +6244,18 @@ ${index}`;
               onClick={() => setQueuedMessages(messages => messages.filter(item => item.id !== message.id))}>취소</button>
           </li>)}</ol>
         </div>}
+        {modeSupportsChatCompletions && <section className="composer__bridge-bar" aria-label="외부 문서 작성">
+          <div className="composer__bridge-actions">
+            <button type="button" className="btn bridge-action" aria-pressed={externalOutputOn} disabled={capturingExternal || bridgeStarting} onClick={() => externalOutputOn ? void stopExternalLive() : void startExternalLive()}>{externalOutputOn ? (externalLiveOn ? '외부 실시간 작성 끄기' : '외부 자동 작성 끄기') : '외부 실시간 작성 켜기'}</button>
+            <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal} onClick={() => { setOutputDestination('external'); setDocumentPanelOpen(true); }}>브릿지 연결 / 변경</button>
+            <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal || !activeConvo?.messages.some(message => message.role === 'assistant' && message.content && !message.isError)} onClick={() => {
+              const answer = [...(activeConvo?.messages || [])].reverse().find(message => message.role === 'assistant' && message.content && !message.isError);
+              if (answer) { setSelectedExternalAnswer(answer.content); setDocumentStatus(''); }
+            }}>최근 답변 외부 문서에 넣기</button>
+          </div>
+          <p role="status"><strong>{externalOutputOn ? (externalLiveOn ? '● 외부 실시간 작성 켜짐' : '● 답변 완성 후 외부 자동 전송') : '외부 실시간 작성 꺼짐'}</strong>{externalTarget ? ` · ${externalTarget.title}` : ' · 연결한 문서 없음'}{externalOutputOn ? ' · 질문을 보내면 이 문서에도 답변을 작성합니다.' : ' · 완성된 답변은 외부 문서에 넣기로 보낼 수 있습니다.'}</p>
+          {documentStatus && <p role="status">{documentStatus}</p>}
+        </section>}
         {modeSupportsChatCompletions && <ResearchSearch key={activeId || 'new'} draft={inputValue} disabled={isBusy} automatic={automaticResearchOptions} onAutomaticChange={setAutomaticResearchOptions} translateQuery={translateResearchQuery} onAdd={text => setInputValue(value => value + text)} toolbarExtra={<><div className="composer__writing-style">
           <label>문체 설정
             <select aria-label="문체 설정" value={writingStyle} disabled={isBusy} onChange={event => {
@@ -6247,42 +6275,24 @@ ${index}`;
           }
         }}>
           <button type="button" className="btn btn--ghost composer__document-trigger" aria-expanded={documentPanelOpen} aria-controls="chat-document-input-settings" onClick={() => setDocumentPanelOpen(open => !open)}>
-            {outputDestination === 'external' ? `외부 입력 · ${captureSeconds > 0 ? '지정 중' : capturingExternal ? '전송 중' : externalTarget && !externalPointUsed ? 'P1 준비' : 'P1 지정 필요'}` : `실시간 입력기${documentInput !== 'off' ? ' · 켜짐' : ''}`}
+            {outputDestination === 'external' ? `문서 브릿지 · ${externalTarget ? '연결됨' : '연결 필요'}` : `실시간 입력기${documentInput !== 'off' ? ' · 켜짐' : ''}`}
             <Icon name={documentPanelOpen ? 'chevron-up' : 'chevron-down'} size={12} />
           </button>
           {documentPanelOpen && <section id="chat-document-input-settings" className="composer__writing-style composer__document-input" aria-label="실시간 입력기 설정">
-          <label>입력 대상 <select aria-label="답변 입력 대상" value={outputDestination} disabled={isBusy || capturingExternal} onChange={event => setOutputDestination(event.target.value as 'internal' | 'external')}><option value="internal">앱 내부 문서</option><option value="external">외부 앱 / 웹페이지 커서</option></select></label>
+          <div className="composer__bridge-settings-heading"><strong>문서 작성 설정</strong><button type="button" className="btn btn--ghost" onClick={() => setDocumentPanelOpen(false)}>설정 닫기</button></div>
+          <label>입력 대상 <select aria-label="답변 입력 대상" value={outputDestination} disabled={isBusy || capturingExternal} onChange={event => setOutputDestination(event.target.value as 'internal' | 'external')}><option value="internal">앱 내부 문서</option><option value="external">문서 브릿지 · 외부 앱 / 웹 입력</option></select></label>
           {outputDestination === 'external' ? <>
-            <ol className="composer__external-steps" aria-label="외부 입력 순서">
-              <li><strong>① 입력 지점 지정</strong><span>아래 버튼을 누르고 5초 안에 외부 문서에서 글을 넣을 곳을 클릭한 뒤 마우스를 그대로 두세요.</span></li>
-              <li><strong>② 레모네이드에서 질문</strong><span>지정이 끝나면 앱으로 돌아옵니다. 질문을 작성하고 보내세요. 앱을 눌러도 P1 예약은 유지됩니다.</span></li>
-              <li><strong>③ P1에 자동 입력</strong><span>답변이 준비되면 대상 창을 열고 예약 지점을 한 번 클릭해 입력합니다. 전송 중에는 대상 창에서 기다려 주세요.</span></li>
-            </ol>
-            <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal} onClick={() => void reserveExternalPoint()}>{capturingExternal && captureSeconds > 0 ? `지정까지 ${captureSeconds}초 · 외부 문서를 클릭하세요` : '① P1 입력 지점 지정 (5초)'}</button>
-            {externalTarget && <div className="composer__external-point" aria-label="예약한 입력 지점">
-              <strong>{externalPointUsed ? (isBusy || capturingExternal ? 'P1 · 전송에 사용 중' : 'P1 · 사용 완료, 다음 전송 전에 다시 지정') : 'P1 · 입력 지점 예약됨'}</strong>
-              <span>대상: {externalTarget.title}</span>
-              <span>창 안의 지점: 가로 {externalTarget.x}, 세로 {externalTarget.y}</span>
-              {!externalPointUsed && <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal} onClick={() => { setExternalTarget(undefined); setDocumentStatus('P1 예약을 해제했습니다. 외부 전송 전에 다시 지정하세요.'); }}>지점 해제</button>}
-            </div>}
-            <label>전송 방식 <select aria-label="외부 답변 전송 방식" value={externalMode} disabled={isBusy || capturingExternal} onChange={event => {
-              setExternalMode(event.target.value as 'off' | 'stream' | 'complete');
-              if (event.target.value !== 'off') { saveChatHistoryPreference(true); setAgentFile(undefined); setPendingCodeSelection(undefined); }
-            }}><option value="complete">답변 완성 후 P1에 보내기 (권장)</option><option value="stream">생성하면서 P1에 실시간 입력</option><option value="off">자동 전송 끄기 · 앱 안에서만 답변</option></select></label>
-            <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal || !externalTarget || externalPointUsed || !activeConvo?.messages.some(message => message.role === 'assistant' && message.content && !message.isError)} onClick={async () => {
+            <DocumentBridgePanel binding={externalTarget} onBindingChange={selectExternalBinding} format={bridgeFormat} onFormatChange={setBridgeFormat} busy={capturingExternal || isBusy} />
+            <button type="button" className="btn bridge-action" disabled={capturingExternal || !externalTarget?.connected} onClick={() => externalLiveOn ? void stopExternalLive() : void startExternalLive()}>{externalLiveOn ? '외부 실시간 작성 중지' : '외부 실시간 작성 시작'}</button>
+            <label>답변 전송 <select aria-label="외부 답변 전송 방식" value={externalMode} disabled={isBusy || capturingExternal} onChange={event => setExternalMode(event.target.value as 'off' | 'stream' | 'complete')}><option value="stream">생성하면서 실시간 전송</option><option value="complete">답변 완성 후 전송</option><option value="off">자동 전송 끄기</option></select></label>
+            <button type="button" className="btn btn--ghost" disabled={isBusy || capturingExternal || !externalTarget || !activeConvo?.messages.some(message => message.role === 'assistant' && message.content && !message.isError)} onClick={async () => {
               const answer = [...(activeConvo?.messages || [])].reverse().find(message => message.role === 'assistant' && message.content && !message.isError);
-              if (!answer || !externalTarget || externalPointUsed) return;
-              setCapturingExternal(true); setExternalPointUsed(true); saveChatHistoryPreference(true);
-              try { await sendExternalAnswer(externalTarget, answer.content); setDocumentStatus('최근 답변을 P1에 보냈습니다. 내부에도 저장했습니다. 다음 전송 전에 P1을 다시 지정하세요.'); }
-              catch (error) { setDocumentStatus(String(error)); }
+              if (!answer || !externalTarget) return;
+              setCapturingExternal(true); saveChatHistoryPreference(true);
+              try { const result = await sendExternalAnswer(externalTarget, answer.content, bridgeFormat); setDocumentStatus(result.warning || (result.documentSaved ? '최근 답변을 파일에 저장했습니다. 내부 원문도 보관합니다.' : '최근 답변을 연결된 작성 영역에 보냈습니다. 내부에도 저장했습니다.')); }
+              catch (error) { setDocumentStatus(error instanceof Error ? error.message : String(error)); }
               finally { setCapturingExternal(false); }
-            }}>최근 답변을 P1에 보내기</button>
-            <details className="composer__external-rules"><summary>입력 지점이 유지되는 규칙</summary>
-              <ul><li>P1은 화면의 입력 지점을 기억합니다. 글자 번호나 문단에 붙는 책갈피는 아닙니다.</li>
-              <li>지정 후 레모네이드에서 질문해도 괜찮습니다. 외부 문서의 스크롤·확대·탭·내용·창 크기는 바꾸지 마세요. 바꿨다면 다시 지정하세요.</li>
-              <li>한 번 전송하면 P1을 사용 완료로 표시합니다. 다음 답변은 새 지점을 지정해야 합니다. 전송 중 다른 창으로 이동하면 입력을 중단합니다.</li>
-              <li>일반 텍스트로 입력하고, 선택 영역을 유지하지 않고 지정 지점을 클릭합니다. 문서 저장은 대상 앱에서 Ctrl+S. 답변은 내부 대화와 로컬 백업에도 저장합니다.</li></ul>
-            </details>
+            }}>최근 답변 브릿지로 보내기</button>
           </> : <>
           <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ target: 'chat' })}>문서 열기</button>
           <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace({ newDocument: true, target: 'chat' })}>새 문서</button>
@@ -6334,9 +6344,9 @@ ${index}`;
         {liveText}
       </div>
       {selectedExternalAnswer !== null && <ExternalAnswerDialog
-        content={selectedExternalAnswer} target={externalPointUsed ? undefined : externalTarget}
-        busy={capturingExternal || isBusy} captureSeconds={captureSeconds} status={documentStatus}
-        onReserve={() => void reserveExternalPoint()} onSend={() => void sendSelectedExternalAnswer()}
+        content={selectedExternalAnswer} binding={externalTarget} onBindingChange={selectExternalBinding}
+        busy={capturingExternal || isBusy} format={bridgeFormat} onFormatChange={setBridgeFormat} status={documentStatus}
+        onSend={() => void sendSelectedExternalAnswer()} onEnableLive={startExternalLive}
         onClose={() => setSelectedExternalAnswer(null)} />}
     </>
   );

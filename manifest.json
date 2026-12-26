@@ -13,10 +13,23 @@
     "persistent-document-code-word-wrap",
     "per-answer-external-document-insert",
     "selected-answer-output-preview",
-    "external-output-reserved-point",
-    "external-output-one-shot",
-    "external-output-guided-steps",
-    "external-cursor-output",
+    "hwp-unicode-safe-rich-finalization",
+    "delta-only-rich-document-streaming",
+    "background-hwp-hwpx-docx-file-writing",
+    "verified-document-save-with-original-backup",
+    "visible-external-live-writing-toggle",
+    "theme-readable-bridge-controls",
+    "per-answer-direct-send",
+    "automatic-bridge-target-discovery",
+    "document-bridge-named-pipe",
+    "hwp-field-streaming",
+    "word-content-control-streaming",
+    "notepad-control-streaming",
+    "utf8-txt-journal-output",
+    "browser-native-messaging-input",
+    "persistent-document-binding",
+    "document-output-pause-resume",
+    "markdown-and-render-copy",
     "external-answer-streaming",
     "external-output-local-backup",
     "separate-chat-agent-workspaces",
@@ -124,7 +137,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "D07B18B044C1D74FE6D8B9276AC8FDF07F50D8EDD739360CB08B72E5558914DF"
+      "sha256": "921C49E550E55D71C194CFF448D6B8849B96830288F53B9893B24EB4FFAB74F4"
     },
     {
       "path": "bin\\lemonade-app.cmd",
@@ -457,6 +470,38 @@
     {
       "path": "bin\\resources\\web-app\\renderer.bundle.js.LICENSE.txt",
       "sha256": "CF9EA4B8A3A1EF7CCA10229D392AE06A9072F89AD57438F1808996ACBCED3AEB"
+    },
+    {
+      "path": "bridge\\browser-extension\\background.js",
+      "sha256": "CD08E2BF52C433284F63EA2BCC4694BAE879B3C9BF8FAAAB953331DD70390EEB"
+    },
+    {
+      "path": "bridge\\browser-extension\\content.js",
+      "sha256": "566BBBA777B2C42E49B0DEBC1841430E2B165F142A741C96E5B84DD01E3EDDBA"
+    },
+    {
+      "path": "bridge\\browser-extension\\manifest.json",
+      "sha256": "57B29C579F0FC5BA2E22341BDBF4743355205E92A29DD93A720A9F46B976A36F"
+    },
+    {
+      "path": "bridge\\browser-extension\\popup.html",
+      "sha256": "CE36FF13B7BEAB5A911E8DFBB03059C8D907606B40072E067563EE95964C99B8"
+    },
+    {
+      "path": "bridge\\browser-extension\\popup.js",
+      "sha256": "31B6966F871DEB58881D40C40F6C5795B76AFCA04A8515A55A8F819E89FB1A09"
+    },
+    {
+      "path": "bridge\\extension-id.txt",
+      "sha256": "EF5D4AEE8224A1F74915295F1CDA966421CE917D28477A302774C56B52CD7294"
+    },
+    {
+      "path": "bridge\\LemonadeBridge.exe",
+      "sha256": "C5AAF3E7FC62CB0E39059CE98F30A00430F6F09714C43CBEC5FCC518362C9BE7"
+    },
+    {
+      "path": "bridge\\native-host.json",
+      "sha256": "7A41A6FBD4D623D69F36E2EBBFF27A099331D5F18DAA7713A463A04ECCDBFF96"
     }
   ]
 }

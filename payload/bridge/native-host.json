@@ -1,0 +1,9 @@
+{
+  "name": "com.lemonade.jena.bridge",
+  "description": "Lemonade local document bridge",
+  "path": "LemonadeBridge.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://mlckpaicpedpgjlgedjlfhjgbblpeogh/"
+  ]
+}

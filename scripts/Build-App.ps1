@@ -3,6 +3,7 @@ param([switch]$SkipDependencyInstall)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 foreach ($command in @('node','npm.cmd','cargo')) { if (-not (Get-Command $command -ErrorAction SilentlyContinue)) { throw "Required: $command" } }
+& (Join-Path $PSScriptRoot 'Build-Bridge.ps1')
 Push-Location (Join-Path $root 'source\src\app')
 try {
     if (-not $SkipDependencyInstall) {

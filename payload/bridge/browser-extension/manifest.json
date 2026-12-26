@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Lemonade 문서 브릿지",
+  "description": "선택한 웹 입력 칸을 PC 내부 Lemonade 문서 브릿지에 연결합니다.",
+  "version": "1.0.0",
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "scripting"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Lemonade 입력 칸 연결"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtBHAmHoeTVSKD2/ch2NaT/ll7rbgNXs8PwIF96xV6xGysNPTObnDGHfeDjGtahvjjWivpEcwNJJGVat6Kq1ZC6zqBLOPw03W6bMMPwKcUzlYDqIp9G/Lnl7evhqs5zwUPzjjtLiCzJjhwkcEx/k2nGn46Vf+Q5SMW2Cz8YgOnC6e3H2mrJPcwEEJsE3UEEe8SOad2exEdBiLGCClI4H7cCPuhh+LevgrM6F/WpmRBe4SOAHAof0zHL19dKlLdxG/dfm5z9kZIi2C2iwsFciYYCoD8dYYS1tZ17vnvPvsD5jyu5CAimpt+DkEjxkkY/L6bSff/CUDxQZesJMVXyZ3kQIDAQAB"
+}

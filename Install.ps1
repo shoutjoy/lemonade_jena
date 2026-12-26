@@ -65,9 +65,19 @@ if (-not $NoStartup) {
         $links += [pscustomobject]@{ name = $name; existed = $exists }
     }
 }
-$state = [pscustomobject]@{ installDirectory = $InstallDirectory; startupDirectory = $startup; files = $fileStates; shortcuts = $links; createdAt = (Get-Date -Format o) }
+$bridgeRegistrations = @()
+foreach ($browser in @('Google\Chrome', 'Microsoft\Edge')) {
+    $key = "HKCU:\Software\$browser\NativeMessagingHosts\com.lemonade.jena.bridge"
+    $existed = Test-Path -LiteralPath $key
+    $value = if ($existed) { (Get-Item -LiteralPath $key).GetValue('') } else { $null }
+    $bridgeRegistrations += [pscustomobject]@{ browser = $browser; existed = $existed; value = $value }
+}
+$state = [pscustomobject]@{ installDirectory = $InstallDirectory; startupDirectory = $startup; files = $fileStates; shortcuts = $links; bridgeRegistrations = $bridgeRegistrations; createdAt = (Get-Date -Format o) }
 $state | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $backup 'state.json') -Encoding UTF8
 try {
+    $bridgeFolder = Join-Path $InstallDirectory 'bridge'
+    New-Item -ItemType Directory -Path $bridgeFolder -Force | Out-Null
+    New-Item -ItemType File -Path (Join-Path $bridgeFolder '.maintenance') -Force | Out-Null
     Stop-LemonadeAt $InstallDirectory
     foreach ($file in @($manifest.files)) {
         $target = Get-SafePath $InstallDirectory $file.path
@@ -75,6 +85,7 @@ try {
         Copy-Item -LiteralPath (Get-SafePath $payload $file.path) -Destination $target -Force
         if ((Get-LemonadeHash $target) -ne $file.sha256) { throw "Installed checksum mismatch: $($file.path)" }
     }
+    & (Join-Path $PSScriptRoot 'scripts\Install-Bridge.ps1') -InstallDirectory $InstallDirectory
     if (-not $NoStartup) {
         $shell = New-Object -ComObject WScript.Shell
         foreach ($entry in @(@('Lemonade Jena Server.lnk','bin\LemonadeServer.exe'), @('Lemonade Jena App.lnk','app\lemonade-app.exe'))) {
@@ -89,6 +100,9 @@ try {
     $failure = $_
     Restore-LemonadeFiles $state $backup
     throw "Upgrade failed; original files and startup restored. $failure"
+} finally {
+    $maintenance = Join-Path $InstallDirectory 'bridge\.maintenance'
+    if (Test-Path -LiteralPath $maintenance) { Remove-Item -LiteralPath $maintenance -Force }
 }
 Write-Output "Installed: $InstallDirectory"
 Write-Output "Restore backup: $backup"

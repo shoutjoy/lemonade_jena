@@ -91,3 +91,40 @@
 .external-answer-dialog__rules { color: var(--text-secondary); font-size: 13px; }
 .external-answer-dialog__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .message__action--external { border-color: var(--accent-fg); color: var(--accent-fg); }
+
+.document-bridge-panel { display: grid; gap: 10px; width: 100%; min-width: 0; }
+.document-bridge-panel p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.document-bridge-panel__row, .document-bridge-panel__progress { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.document-bridge-panel select { max-width: 100%; min-width: 0; }
+.document-bridge-panel__row > select { flex: 1 1 180px; }
+.document-bridge-panel__progress { border: 1px solid var(--border-subtle); padding: 10px; border-radius: 8px; }
+.document-bridge-panel__progress p { width: 100%; }
+.composer__document-tools .composer__document-input:has(.document-bridge-panel) { width: min(620px, calc(100vw - 48px)); }
+
+/* Native form controls in the bridge dialog must follow the active theme. */
+.document-bridge-panel select, .document-bridge-panel select option {
+  background-color: var(--surface-1);
+  color: var(--text-primary);
+  color-scheme: dark;
+}
+[data-theme="light"] .document-bridge-panel select, [data-theme="light"] .document-bridge-panel select option { color-scheme: light; }
+.document-bridge-panel select { min-height: 38px; padding: 8px 12px; border: 1px solid var(--text-secondary); border-radius: 8px; font: inherit; }
+.document-bridge-panel select:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: 2px; }
+.document-bridge-panel select:disabled { opacity: .65; }
+.document-bridge-panel label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-primary); }
+.external-answer-dialog .word-wrap-button[aria-pressed=true] { color: var(--text-primary); border: 1px solid var(--text-secondary); background: var(--surface-1); }
+.bridge-action.btn { background: #ffe16b; color: #241e09; border: 1px solid #9c7b16; font-weight: 650; }
+.bridge-action.btn:hover:not(:disabled) { background: #f4cc3c; color: #241e09; }
+.bridge-action.btn:disabled { background: var(--surface-1); color: var(--text-secondary); border-color: var(--border-subtle); opacity: .7; }
+.bridge-action.btn[aria-pressed=true] { background: var(--surface-1); color: var(--text-primary); border-color: #a18320; }
+.composer__bridge-bar { width: min(100%, var(--max-content-width)); box-sizing: border-box; margin: 10px auto; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface-1); font-size: 13px; }
+.composer__bridge-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.composer__bridge-bar p { margin: 8px 0 0; color: var(--text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+.composer__bridge-bar strong { color: var(--text-primary); }
+.composer__bridge-settings-heading { display: flex; flex-basis: 100%; align-items: center; justify-content: space-between; gap: 12px; }
+.external-answer-dialog__guide, .external-answer-dialog__hint { padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-primary); }
+.external-answer-dialog__actions { position: sticky; bottom: -1px; padding: 12px 0 0; border-top: 1px solid var(--border-subtle); background: var(--surface-1); z-index: 1; }
+.message__action--external { color: var(--text-primary); border-color: var(--text-secondary); font-weight: 600; }
+
+.document-bridge-panel__file { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 8px; font-size: 13px; }
+.document-bridge-panel__file p { overflow-wrap: anywhere; }
