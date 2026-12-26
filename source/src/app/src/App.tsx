@@ -1269,7 +1269,7 @@ const App: React.FC = () => {
         </Suspense>
       )}
 
-      <div className="coding-shell">
+      <div className={`coding-shell${view === 'agent' ? ' coding-shell--agent' : ''}`}>
       <CodeWorkspace key={clientDataResetNonce} disabled={agentBusy} visible={view === 'chat' || view === 'agent'} assistantTarget={view === 'agent' ? 'agent' : 'chat'} />
       <main id="main-content" tabIndex={-1} className="view-container">
         {mountedViewsRef.current.has('chat') && (

@@ -3,12 +3,12 @@ import type { ModelInfo, AgentStats } from '../api';
 import { captureCloudConfig, CLOUD_SETTINGS_EVENT, CLOUD_PROVIDERS, loadCloudSettings, saveCloudSettings, listCloudModels, type CloudSnapshot } from '../features/cloudAI/cloudAI';
 import { capabilityFromModelInfo } from '../modelCapabilities';
 import { probeAgentModel, runCodingAgent, type AgentEvent, type AgentMode } from '../features/agent/codingAgent';
+import { loadAgentHistory, saveAgentHistory, deleteAgentHistory, type AgentHistory } from '../features/agent/agentHistory';
 import { activeProjectFile, listProjectFiles, PROJECT_FILES_CHANGED, useProject, type Project } from '../features/chatHistory/projectWorkspace';
 import { IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, parseCodeSelection, replaceCodeSelection, selectionText, type CodeSelection } from '../features/chatHistory/codeSelection';
 import { AGENT_FILE_TARGET, REQUEST_AGENT_FILE, openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { validateFiles, saveDownload } from '../features/chatHistory/generatedFiles';
 import { copyTextToClipboard } from '../clipboard';
-import ProjectWorkspace from './ProjectWorkspace';
 import { Icon } from './Icon';
 import './CodingAgentView.css';
 
@@ -38,6 +38,28 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     return () => window.clearInterval(timer);
   }, [busy]);
   const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [histories, setHistories] = useState<AgentHistory[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [selectedHistory, setSelectedHistory] = useState<AgentHistory>();
+  const [historyNotice, setHistoryNotice] = useState('');
+  const historyStarted = useRef(false);
+  useEffect(() => {
+    let active = true;
+    void loadAgentHistory().then(records => {
+      if (!active) return;
+      setHistories(previous => [...previous, ...records.filter(record => !previous.some(item => item.id === record.id))]);
+      if (!historyStarted.current && records.length) { setSelectedHistory(records[0]); setHistoryOpen(true); }
+    }).catch(error => { if (active) setHistoryNotice(`히스토리 불러오기 실패: ${String(error)}`); });
+    return () => { active = false; };
+  }, []);
+  const persistHistory = (record: AgentHistory) => {
+    const snapshot = { ...record, events: record.events.map(({ kind, text, name, before, after }) => ({ kind, text, name, before, after })) };
+    if (mounted.current) setHistories(previous => [snapshot, ...previous.filter(item => item.id !== snapshot.id)].sort((a, b) => b.created - a.created));
+    void saveAgentHistory(snapshot).then(() => {
+      if (mounted.current) setHistoryNotice('자동 저장됨 · 이 PC에 보관됩니다.');
+    }).catch(error => { if (mounted.current) setHistoryNotice(`히스토리 저장 실패: ${String(error)} · 작업 기록을 내보내 주세요.`); });
+  };
   const [probe, setProbe] = useState('아직 검사하지 않았습니다. 실행 전 실제 도구 호출을 검사합니다.');
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [targetFile, setTargetFile] = useState('');
@@ -89,13 +111,22 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const [runInfo, setRunInfo] = useState<{ model: string; scope: string; task: string }>();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const settingsRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (event: PointerEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(event.target as Node)) settingsRef.current.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, []);
+
   const resultsRef = useRef<HTMLDetailsElement>(null);
   const controller = useRef<AbortController | null>(null);
   const approval = useRef<PendingCommand | null>(null);
   const mounted = useRef(true);
   const candidates = useMemo(() => serverModels.filter(item => capabilityFromModelInfo(item) === 'chat' && (item.downloaded === true || item.id === currentModel || item.id === model)), [serverModels, currentModel, model]);
   const choices = [...new Set([model, currentModel || '', ...candidates.map(item => item.id)].filter(Boolean))];
-  const changes = events.filter(event => event.kind === 'change');
+  const shownEvents = selectedHistory?.events || events;
+  const changes = shownEvents.filter(event => event.kind === 'change');
   const canRun = native && Boolean(effectiveModel && (project || selection) && task.trim());
   const waiting = jobs.filter(job => job.status === 'waiting');
 
@@ -124,6 +155,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     try {
       const normalized = validateFiles([{ name: name.trim(), content: '' }])[0].name;
       setTargetFile(normalized); setFileDraft(normalized); setSelection(undefined); setNotice('지정 파일만 읽고 수정합니다. 명령 실행은 제외됩니다.');
+      if (settingsRef.current) settingsRef.current.open = false;
       inputRef.current?.focus();
     } catch (error) { setNotice(String(error)); }
   };
@@ -181,6 +213,12 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     const config = job || { model: effectiveModel, cloud, project, targetFile, selection, mode, allowCommands };
     const submittedTask = job?.task || '';
     const { model: runModel, project: runProject, targetFile: runTarget, selection: runSelection, mode: runMode, allowCommands: runCommands, cloud: runCloud } = config;
+    const scope = runSelection ? `${runSelection.name} ${runSelection.startLine}~${runSelection.endLine}줄` : runTarget || runProject?.path || '';
+    const record: AgentHistory | undefined = job ? { id: job.id, task: submittedTask, model: runModel, scope, mode: runMode, created: Date.now(), updated: Date.now(), status: 'running', events: [] } : undefined;
+    const recordEvent = (event: AgentEvent) => {
+      append(event);
+      if (record) { record.events.push(event); record.updated = Date.now(); persistHistory(record); }
+    };
     if (job) setJobs(previous => previous.map(item => item.id === job.id ? { ...item, status: 'running' } : item));
     const active = new AbortController();
     controller.current = active;
@@ -188,18 +226,23 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     setBusy(true);
     onBusyChange(true);
     if (!checkOnly) {
-      append({ kind: 'status', name: '작업 명령', text: submittedTask });
-      setRunInfo({ model: runModel, task: submittedTask, scope: runSelection ? `${runSelection.name} ${runSelection.startLine}~${runSelection.endLine}줄` : runTarget || runProject?.path || '' });
+      historyStarted.current = true;
+      setSelectedHistory(undefined);
+      recordEvent({ kind: 'status', name: '작업 명령', text: submittedTask });
+      setRunInfo({ model: runModel, task: submittedTask, scope });
       if (resultsRef.current) resultsRef.current.open = true;
     }
-    const updateStats = (value: AgentStats) => { if (mounted.current && !active.signal.aborted) setStats(value); };
+    const updateStats = (value: AgentStats) => {
+      if (mounted.current && !active.signal.aborted) setStats(value);
+      if (record) { record.stats = value; persistHistory(record); }
+    };
     try {
       if (checkOnly) {
         setProbe('실제 모델의 구조화된 도구 호출과 결과 처리를 검사하고 있습니다…');
         const detail = await probeAgentModel(runModel, active.signal, updateStats, runCloud);
         if (!active.signal.aborted) setProbe(detail);
       } else {
-        await runCodingAgent({ cloud: runCloud, model: runModel, project: runProject, task: submittedTask, targetFile: runTarget || undefined, selection: runSelection, mode: runMode, allowCommands: runCommands, signal: active.signal, onEvent: append, onStats: updateStats,
+        await runCodingAgent({ cloud: runCloud, model: runModel, project: runProject, task: submittedTask, targetFile: runTarget || undefined, selection: runSelection, mode: runMode, allowCommands: runCommands, signal: active.signal, onEvent: recordEvent, onStats: updateStats,
           approveCommand: command => new Promise<boolean>(resolve => {
             if (active.signal.aborted || !mounted.current) { resolve(false); return; }
             const item = { command, resolve, projectPath: runProject?.path };
@@ -208,16 +251,19 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
           }),
         });
       }
+      if (record) record.status = active.signal.aborted ? 'stopped' : 'done';
       if (job && mounted.current) setJobs(previous => previous.map(item => item.id === job.id ? { ...item, status: active.signal.aborted ? 'stopped' : 'done' } : item));
     } catch (error) {
+      if (record) record.status = active.signal.aborted ? 'stopped' : 'error';
       if (mounted.current) {
         setQueuePaused(true);
         if (job) setJobs(previous => previous.map(item => item.id === job.id ? { ...item, status: active.signal.aborted ? 'stopped' : 'error' } : item));
       }
       const text = active.signal.aborted ? '작업을 중지했습니다. 이미 저장한 파일은 유지됩니다.' : String(error);
       if (checkOnly && mounted.current) setProbe(text);
-      else append({ kind: active.signal.aborted ? 'status' : 'error', text });
+      else recordEvent({ kind: active.signal.aborted ? 'status' : 'error', text });
     } finally {
+      if (record) { record.updated = Date.now(); persistHistory(record); }
       approval.current?.resolve(false);
       approval.current = null;
       controller.current = null;
@@ -266,8 +312,22 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     } catch (error) { setNotice(String(error)); }
   };
   const quickTask = (text: string) => { setTask(current => current.trim() ? `${current.trim()}\n${text}` : text); inputRef.current?.focus(); };
+  const retryTask = (job: QueuedTask) => {
+    if (controller.current || job.status === 'waiting' || job.status === 'running') return;
+    if (waiting.length === 0) setQueuePaused(false);
+    setJobs(previous => [...previous, { ...job, id: crypto.randomUUID(), status: 'waiting' }]);
+  };
+  const editTask = (job: QueuedTask) => {
+    setTask(job.task);
+    setNotice('요청을 입력창에 가져왔습니다. 내용을 수정한 뒤 현재 작업 모델과 편집 대상으로 실행하세요.');
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+  };
   const exportLog = () => {
-    const text = `# 코딩 에이전트 작업 기록\n\n모델: ${runInfo?.model || model}\n\n범위: ${runInfo?.scope || ''}\n\n## 작업 지시\n\n${runInfo?.task || task}\n\n${events.map(event => `## ${event.kind}${event.name ? ` · ${event.name}` : ''}\n\n${event.text}\n${event.kind === 'change' ? `\n변경 전:\n\n${event.before ?? ''}\n\n변경 후:\n\n${event.after ?? ''}\n` : ''}`).join('\n')}`;
+    const info = selectedHistory || runInfo;
+    const text = `# 코딩 에이전트 작업 기록\n\n모델: ${info?.model || model}\n\n범위: ${info?.scope || ''}\n\n## 작업 지시\n\n${info?.task || task}\n\n${shownEvents.map(event => `## ${event.kind}${event.name ? ` · ${event.name}` : ''}\n\n${event.text}\n${event.kind === 'change' ? `\n변경 전:\n\n${event.before ?? ''}\n\n변경 후:\n\n${event.after ?? ''}\n` : ''}`).join('\n')}`;
     void saveDownload('coding-agent-log.md', new TextEncoder().encode(text)).then(setNotice).catch(error => setNotice(String(error)));
   };
 
@@ -293,18 +353,11 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     {cloud && modelNotice && <small role="status">{modelNotice}</small>}
   </>;
 
-  return <section className="coding-agent" aria-labelledby="coding-agent-title">
-    <div className="coding-agent__scroll">
-    <header className="coding-agent__header">
-      <span className="coding-agent__eyebrow"><Icon name="code" size={18} /> VIBE CODING</span>
-      <h1 id="coding-agent-title">코딩 에이전트</h1>
-      <p>만들고 싶은 기능을 적으세요. 에이전트가 프로젝트를 읽고 파일을 수정하며, 실행 결과를 확인해 다음 작업을 이어갑니다.</p>
-    </header>
-    {!native && <p role="alert" className="coding-agent__notice">로컬 파일 수정과 명령 실행은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.</p>}
+  return <section className="coding-agent" aria-label="코딩 에이전트">
+    <nav className="coding-agent__menu" aria-label="Agent 메뉴" onKeyDown={event => { if (event.key === 'Escape' && settingsRef.current) { settingsRef.current.open = false; settingsRef.current.querySelector('summary')?.focus(); } }}>
+      <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>프로젝트</button>
+    <details ref={settingsRef} className="coding-agent__settings"><summary>편집 대상</summary><div className="coding-agent__menu-panel">
       <div className="coding-agent__actions coding-agent__target-actions">
-        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
-          if (settingsRef.current) { settingsRef.current.open = true; settingsRef.current.scrollIntoView({ block: 'nearest' }); }
-        }}>편집 대상 설정</button>
         <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace()}>편집기 열기</button>
         <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => {
           const name = project && activeProjectFile(project);
@@ -318,9 +371,6 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         {targetFile && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace({ projectFile: targetFile })}>대상 파일 열기</button>}
       </div>
       {selection && <details className="coding-agent__selection"><summary>선택 원문 확인 · {selection.bytes.toLocaleString()} bytes</summary><pre>{selectionPreview}</pre></details>}
-      {notice && <p className="coding-agent__notice-text" aria-live="polite">{notice}</p>}
-    <details ref={settingsRef} className="coding-agent__settings"><summary>프로젝트 · 편집 대상 · 모델 설정</summary>
-    <ProjectWorkspace disabled={busy} />
     <section className="coding-agent__scope" aria-labelledby="coding-agent-scope-title">
       <h2 id="coding-agent-scope-title">편집 대상</h2>
       <div className="coding-agent__file-picker">
@@ -330,20 +380,49 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <button type="button" className="btn btn--ghost" disabled={busy || !project || !fileDraft.trim()} onClick={() => designate(fileDraft)}>파일 지정</button>
       </div>
       <div className="coding-agent__options">
-        <label htmlFor="coding-agent-mode">작업 방식</label>
-        <select id="coding-agent-mode" value={mode} disabled={busy} onChange={event => setMode(event.target.value as AgentMode)}><option value="edit">구현·수정</option><option value="review">코드 검토 (읽기 전용)</option><option value="plan">계획 수립 (읽기 전용)</option></select>
         <label><input type="checkbox" checked={allowCommands} disabled={busy || mode !== 'edit' || Boolean(targetFile || selection)} onChange={event => setAllowCommands(event.target.checked)} /> 승인 후 명령 실행</label>
       </div>
       <small>{mode !== 'edit' ? '읽기 전용: 파일 수정과 명령 실행 도구를 제공하지 않습니다.' : targetFile || selection ? '지정 범위 밖의 파일 수정과 셸 명령은 허용하지 않습니다.' : '파일을 지정하거나 Ctrl+L로 원문 영역을 가져와 작업 범위를 좁힐 수 있습니다.'}</small>
     </section>
-    <div className="coding-agent__model">
-      {modelPicker('coding-agent-settings-model')}
+    </div></details>
+      <button type="button" className="btn btn--ghost" onClick={() => { setModelOpen(true); requestAnimationFrame(() => document.getElementById('coding-agent-model')?.focus()); }}>작업 모델</button>
+      <button type="button" className="btn btn--ghost" aria-expanded={historyOpen} aria-controls="coding-agent-history" onClick={() => setHistoryOpen(open => !open)}>히스토리 ({histories.length})</button>
+      <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} onClick={() => { historyStarted.current = true; setSelectedHistory(undefined); setEvents([]); setRunInfo(undefined); setStats(undefined); setElapsed(0); setJobs([]); setTask(''); inputRef.current?.focus(); }}>새 작업</button>
+    </nav>
+    <div className="coding-agent__scroll">
+    <section id="coding-agent-history" className="coding-agent__history" aria-label="Agent 히스토리" hidden={!historyOpen}>
+      <h2>Agent 히스토리</h2>
+      <p>실행한 지시와 결과를 자동 저장합니다. 이전 작업을 열어도 파일 수정이나 명령은 실행하지 않습니다.</p>
+      <input aria-label="히스토리 검색" placeholder="지시, 모델, 작업 범위 검색" value={historyQuery} onChange={event => setHistoryQuery(event.target.value)} />
+      <div className="coding-agent__history-list">
+      {histories.filter(item => `${item.task} ${item.model} ${item.scope}`.toLowerCase().includes(historyQuery.toLowerCase())).map(item => <article key={item.id}>
+        <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} aria-pressed={selectedHistory?.id === item.id} onClick={() => { historyStarted.current = true; setSelectedHistory(item); if (resultsRef.current) resultsRef.current.open = true; }}>
+          <strong>{item.task}</strong>
+          <small>{taskStatus[item.status]} · {item.model} · {item.mode === 'edit' ? '구현·수정' : item.mode === 'review' ? '검토' : '계획'} · {new Date(item.created).toLocaleString()}</small>
+          <small>{item.scope}</small>
+        </button>
+        <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} aria-label={`히스토리 삭제: ${item.task}`} onClick={() => {
+          if (!window.confirm('이 작업의 저장된 히스토리를 삭제할까요? 변경한 파일은 유지됩니다.')) return;
+          void deleteAgentHistory(item.id).then(() => {
+            setHistories(previous => previous.filter(record => record.id !== item.id));
+            if (selectedHistory?.id === item.id) setSelectedHistory(undefined);
+          }).catch(error => setHistoryNotice(`히스토리 삭제 실패: ${String(error)}`));
+        }}>삭제</button>
+      </article>)}
+      </div>
+      {!histories.length && <p>저장된 작업이 없습니다. Agent, Plan, 코드 분석을 실행하면 여기에 남습니다.</p>}
+    </section>
+    {historyNotice && <p role="status" className="coding-agent__notice-text">{historyNotice}</p>}
+    {selectedHistory && <section className="coding-agent__history-selected" aria-label="저장된 작업">
+      <strong>{selectedHistory.task}</strong>
+      <p>{taskStatus[selectedHistory.status]} · {selectedHistory.model} · {selectedHistory.scope} · {new Date(selectedHistory.created).toLocaleString()}</p>
+      {selectedHistory.stats && <p>Context · {selectedHistory.stats.promptTokens ?? '—'} tok · 출력 {selectedHistory.stats.outputTokens ?? '—'} tok</p>}
+      <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTask(selectedHistory.task); inputRef.current?.focus(); setNotice('저장된 지시를 가져왔습니다. 현재 모델과 작업 범위를 확인한 뒤 실행하세요.'); }}>지시 가져오기</button>
+      <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setSelectedHistory(undefined)}>현재 작업 보기</button>
+    </section>}
+    {!native && <p role="alert" className="coding-agent__notice">로컬 파일 수정과 명령 실행은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.</p>}
+    {notice && <p className="coding-agent__notice-text" aria-live="polite">{notice}</p>}
 
-      <button className="btn btn--ghost" type="button" disabled={!native || busy || !effectiveModel} onClick={() => void start(true)}>모델 도구 호출 검사</button>
-      <p role="status">{probe}</p>
-      <small>도구 호출 검사는 실행 호환성을 확인합니다. 코드 품질과 복잡한 작업 수행 능력까지 보장하지는 않습니다.</small>
-    </div>
-    </details>
       {jobs.length > 0 && <section ref={submittedPanelRef} className="coding-agent__submitted" aria-label="제출한 작업">
         <div className="coding-agent__actions">
           <strong>작업 명령 · 대기 {waiting.length}개{queuePaused && waiting.length > 0 ? ' · 일시정지' : ''}</strong>
@@ -355,20 +434,25 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
             <div><strong>{taskStatus[job.status]}</strong><small>{job.model} · {job.selection ? `${job.selection.name} 선택 영역` : job.targetFile || job.project?.path} · {job.mode === 'edit' ? '구현·수정' : job.mode === 'review' ? '검토' : '계획'}</small>
             {job.status === 'waiting' && <button type="button" className="btn btn--ghost" aria-label={`대기 취소: ${job.task}`} onClick={() => setJobs(previous => previous.map(item => item.id === job.id ? { ...item, status: 'cancelled' } : item))}>취소</button>}</div>
             <p>{job.task}</p>
+            <div className="coding-agent__actions coding-agent__request-actions" role="group" aria-label="요청 동작">
+              <button type="button" className="btn btn--ghost" onClick={() => { void copyTextToClipboard(job.task).then(() => setNotice('요청을 복사했습니다.')).catch(error => setNotice(String(error))); }}>요청복사</button>
+              <button type="button" className="btn btn--ghost" disabled={!native || busy || job.status === 'waiting' || job.status === 'running' || job.project?.id !== project?.id} onClick={() => retryTask(job)} title="원래 모델과 작업 범위로 다시 요청합니다">다시요청</button>
+              <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => editTask(job)} title="요청을 입력창에 가져와 편집합니다">편집요청</button>
+            </div>
           </article>)}
         </div>
       </section>}
-    <details ref={resultsRef} className="coding-agent__results"><summary>작업 결과 · 기록 {events.length}개 · 변경 {changes.length}개</summary>
+    <details ref={resultsRef} className="coding-agent__results" open={selectedHistory ? true : undefined}><summary>작업 결과 · 기록 {shownEvents.length}개 · 변경 {changes.length}개</summary>
     <section className="coding-agent__timeline" aria-labelledby="coding-agent-timeline-title">
       <h2 id="coding-agent-timeline-title">작업 기록</h2>
       <div className="coding-agent__actions">
-        <button type="button" className="btn btn--ghost" disabled={busy || !events.some(event => event.kind === 'message')} onClick={() => { const answer = events.filter(event => event.kind === 'message').at(-1)?.text || ''; void copyTextToClipboard(answer).then(() => setNotice('마지막 답변을 복사했습니다.')).catch(error => setNotice(String(error))); }}>답변 복사</button>
-        <button type="button" className="btn btn--ghost" disabled={busy || !events.length} onClick={exportLog}>작업 기록 내보내기</button>
-        <button type="button" className="btn btn--ghost" disabled={busy || !events.length} onClick={() => setEvents([])}>기록 비우기</button>
+        <button type="button" className="btn btn--ghost" disabled={busy || !shownEvents.some(event => event.kind === 'message')} onClick={() => { const answer = shownEvents.filter(event => event.kind === 'message').at(-1)?.text || ''; void copyTextToClipboard(answer).then(() => setNotice('마지막 답변을 복사했습니다.')).catch(error => setNotice(String(error))); }}>답변 복사</button>
+        <button type="button" className="btn btn--ghost" disabled={busy || !shownEvents.length} onClick={exportLog}>작업 기록 내보내기</button>
+        <button type="button" className="btn btn--ghost" disabled={busy || !!selectedHistory || !events.length} title="화면만 비웁니다. 저장된 히스토리는 유지됩니다." onClick={() => setEvents([])}>기록 비우기</button>
       </div>
-      {events.length === 0 && <p className="coding-agent__empty">모델 검사, 파일 탐색, 수정, 실행 결과가 여기에 표시됩니다.</p>}
+      {shownEvents.length === 0 && <p className="coding-agent__empty">모델 검사, 파일 탐색, 수정, 실행 결과가 여기에 표시됩니다.</p>}
       <ol aria-live="polite" aria-relevant="additions">
-        {events.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details><summary>{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><pre>{event.text}</pre></details></li>)}
+        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details><summary>{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><pre>{event.text}</pre></details></li>)}
       </ol>
     </section>
     {changes.length > 0 && <section className="coding-agent__changes" aria-labelledby="coding-agent-changes-title"><h2 id="coding-agent-changes-title">파일 변경 확인</h2>
@@ -376,18 +460,21 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </section>}
     </details>
     </div>
-    <div className="coding-agent__composer">
+    <div className="coding-agent__composer" role="region" aria-label="Agent 작업">
       <div className="coding-agent__modes" role="group" aria-label="작업 모드">
         {([['edit', 'Agent · 구현'], ['plan', 'Plan · 계획'], ['review', '코드 분석']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={mode === value} disabled={busy} onClick={() => setMode(value)}>{label}</button>)}
       </div>
-      <p className="coding-agent__connection" role="status">{cloud ? `Cloud AI · ${cloud.profile.name} · ${effectiveModel} · 컨텍스트 ${cloud.profile.contextTokens.toLocaleString()} tok · 출력 ${cloud.profile.maxOutputTokens.toLocaleString()} tok` : `로컬 모델 · ${model || '선택 필요'}`} · {mode === 'edit' ? '프로젝트 구현·수정' : '읽기 전용 · 파일 분석과 계획'}</p>
       <div className="coding-agent__composer-tools">
         <button type="button" className="btn btn--ghost" aria-expanded={modelOpen} aria-controls="coding-agent-model-panel" title={`작업 모델: ${effectiveModel || '모델 선택'}`} onClick={() => setModelOpen(open => !open)}><span aria-hidden="true">{modelOpen ? '▾' : '▸'}</span> 작업 모델</button>
         <button type="button" className="btn btn--ghost" aria-expanded={taskOpen} aria-controls="coding-agent-task-panel" onClick={() => setTaskOpen(open => !open)}><span aria-hidden="true">{taskOpen ? '▾' : '▸'}</span> 작업 지시</button>
       </div>
       <div id="coding-agent-model-panel" className="coding-agent__model-fold" hidden={!modelOpen}>
+      <p className="coding-agent__connection" role="status">{cloud ? `Cloud AI · ${cloud.profile.name} · ${effectiveModel} · 컨텍스트 ${cloud.profile.contextTokens.toLocaleString()} tok · 출력 ${cloud.profile.maxOutputTokens.toLocaleString()} tok` : `로컬 모델 · ${model || '선택 필요'}`} · {mode === 'edit' ? '프로젝트 구현·수정' : '읽기 전용 · 파일 분석과 계획'}</p>
       <div className="coding-agent__model coding-agent__model--composer">
       {modelPicker('coding-agent-model')}
+      <button className="btn btn--ghost" type="button" disabled={!native || busy || !effectiveModel} onClick={() => void start(true)}>모델 도구 호출 검사</button>
+      <p role="status">{probe}</p>
+      <small>도구 호출 검사는 실행 호환성을 확인합니다. 코드 품질과 복잡한 작업 수행 능력까지 보장하지는 않습니다.</small>
       </div>
       </div>
     <form onSubmit={event => { event.preventDefault(); void start(false); }}>

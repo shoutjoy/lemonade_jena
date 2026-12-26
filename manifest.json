@@ -3,7 +3,24 @@
   "version": "1.0.0",
   "serverVersion": "2026.43.3.0",
   "appSourceCommit": "6b853e9fa43551a87af361ff109789c82dfbc6cd",
+  "agentRequestActions": [
+    "copy",
+    "retry",
+    "edit"
+  ],
   "appFeatures": [
+    "editor-changed-line-shading",
+    "indexeddb-editor-original-baseline",
+    "persistent-granular-editor-undo",
+    "editor-revision-recovery",
+    "persistent-agent-history",
+    "agent-history-search-reuse-delete",
+    "separated-agent-menu-task-layout",
+    "editor-find-replace",
+    "editor-line-move-duplicate",
+    "agent-local-menu",
+    "single-agent-model-settings",
+    "project-root-tree",
     "cloud-ai-role-settings",
     "cloud-provider-model-discovery",
     "cloud-chat-context-budget",
@@ -75,7 +92,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "CAC095F9C9E71EA23BF7FBB44B8C05E5802A0ED159C4291871F37FDBE48E99C1"
+      "sha256": "EC4CB56C56A68050FD483D846057D942DE8B1293A9C81CA69C2FC73A346D178B"
     },
     {
       "path": "bin\\lemonade-app.cmd",

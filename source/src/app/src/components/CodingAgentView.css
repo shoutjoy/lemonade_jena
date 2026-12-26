@@ -1,11 +1,8 @@
 .coding-agent { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; color: var(--text-primary, inherit); box-sizing: border-box; }
-.coding-agent__header { max-width: 850px; margin-bottom: 20px; }
-.coding-agent__eyebrow { display: flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .12em; color: var(--text-secondary, #888); }
-.coding-agent h1 { margin: 12px 0; font-size: 30px; }
 .coding-agent h2 { font-size: 17px; margin: 0 0 14px; }
 .coding-agent h3 { font-size: 13px; margin: 0 0 8px; }
 .coding-agent p { line-height: 1.6; }
-.coding-agent__header p, .coding-agent__hint, .coding-agent small { color: var(--text-secondary, #888); }
+.coding-agent__hint, .coding-agent small { color: var(--text-secondary, #888); }
 .coding-agent__model { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 20px 0; }
 .coding-agent__model select { flex: 1; min-width: 180px; }
 .coding-agent__model p, .coding-agent__model small { margin: 0; flex-basis: 100%; }
@@ -90,7 +87,7 @@
 .coding-agent__task-fold form { margin-top: 12px; }
 
 .coding-agent__input-label { display: block; margin: 8px 0; }
-.coding-agent__scroll > .coding-agent__target-actions { margin-bottom: 12px; }
+.coding-agent__settings > .coding-agent__target-actions { margin: 12px 0; }
 
 @property --agent-glow-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
 .coding-agent__command { position: relative; isolation: isolate; border-radius: 9px; margin: 10px 0 12px; }
@@ -111,6 +108,8 @@
 .coding-agent__submitted-task > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; }
 .coding-agent__submitted-task small { flex: 1; overflow-wrap: anywhere; min-width: 100px; }
 .coding-agent__submitted-task p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font-size: 13px; }
+.coding-agent__request-actions { margin-top: 8px; }
+.coding-agent__request-actions .btn { padding: 5px 9px; font-size: 12px; }
 .coding-agent__submitted-task--running { border-left-color: #60a5fa; }
 .coding-agent__submitted-task--done { border-left-color: #34d399; }
 .coding-agent__submitted-task--error { border-left-color: #f87171; }
@@ -119,3 +118,45 @@
 .coding-agent__modes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .coding-agent__modes .btn[aria-pressed="true"] { background: #2563eb; border-color: #2563eb; color: #fff; }
 .coding-agent__connection { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; color: var(--text-secondary, #aaa); margin: 6px 0 12px; }
+
+.coding-agent__menu { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); position: relative; z-index: 5; }
+.coding-agent__menu .coding-agent__settings { margin: 0; padding: 0; border: 0; }
+.coding-agent__menu .coding-agent__settings > summary { padding: 9px 13px; border-radius: 9px; font-size: 13px; }
+.coding-agent__menu .coding-agent__settings[open] > summary { background: var(--surface-2); }
+.coding-agent__menu-panel { position: absolute; left: 8px; right: 8px; top: 100%; padding: 16px; max-height: min(60vh, 500px); overflow: auto; background: var(--surface-1, #181818); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px #0006; }
+.coding-agent__menu-panel .coding-agent__scope { margin-bottom: 0; }
+
+.coding-shell--agent { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 30%); grid-template-rows: auto minmax(0, 1fr) auto; }
+.coding-shell--agent > .view-container,
+.coding-shell--agent > .view-container > .view-slot:not([hidden]),
+.coding-shell--agent .coding-agent { display: contents; }
+.coding-shell--agent .coding-agent__menu { grid-column: 1 / -1; grid-row: 1; padding: 8px 16px; background: var(--surface-1); }
+.coding-shell--agent > .code-workspace { grid-column: 1; grid-row: 2; min-width: 0; width: 100%; max-width: none; }
+.coding-shell--agent > .code-workspace.is-editor-collapsed { max-width: none; }
+.coding-shell--agent .code-workspace__dock-controls label { display: none; }
+.coding-shell--agent .coding-agent__scroll { grid-column: 2; grid-row: 2; padding: 16px; border-left: 1px solid var(--border); }
+.coding-shell--agent:has(> .code-workspace[hidden]) .coding-agent__scroll { grid-column: 1 / -1; border-left: 0; }
+.coding-shell--agent .coding-agent__composer { grid-column: 1 / -1; grid-row: 3; padding: 10px 16px; max-height: 42vh; min-height: 0; border-top: 1px solid var(--border); }
+.coding-shell--agent .coding-agent__composer-tools { display: inline-flex; margin: 0 0 0 12px; vertical-align: middle; }
+.coding-shell--agent .coding-agent__modes { display: inline-flex; margin-bottom: 6px; vertical-align: middle; }
+.coding-shell--agent .coding-agent__composer textarea { min-height: 58px; margin: 6px 0; }
+.coding-shell--agent .coding-agent__metrics { margin: 6px 0; }
+.coding-shell--agent .coding-agent__metrics > small { display: none; }
+@media (max-width: 760px) {
+  .coding-shell--agent { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(120px, 1fr) minmax(0, .5fr) auto; }
+  .coding-shell--agent .coding-agent__scroll { grid-column: 1; grid-row: 3; padding: 8px; border-left: 0; }
+  .coding-shell--agent .coding-agent__composer { grid-row: 4; }
+  .coding-shell--agent .coding-agent__composer-tools { margin-left: 0; }
+}
+
+.coding-agent__history, .coding-agent__history-selected { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.coding-agent__history h2 { font-size: 15px; margin: 0 0 8px; }
+.coding-agent__history p, .coding-agent__history-selected p { font-size: 12px; color: var(--text-secondary); }
+.coding-agent__history input { width: 100%; box-sizing: border-box; padding: 8px; margin-bottom: 8px; background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--border); border-radius: 7px; }
+.coding-agent__history-list { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow: auto; }
+.coding-agent__history-list article { display: flex; align-items: center; gap: 8px; }
+.coding-agent__history-list article > button:first-child { flex: 1; min-width: 0; text-align: left; display: block; height: auto; min-height: 70px; white-space: normal; }
+.coding-agent__history-list strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.coding-agent__history-list small { display: block; font-weight: 400; overflow-wrap: anywhere; }
+.coding-agent__history-list [aria-pressed="true"] { border-color: var(--agent-blue); background: color-mix(in srgb, var(--agent-blue) 20%, var(--bg-secondary)); }
+.coding-agent__menu { flex-wrap: wrap; }

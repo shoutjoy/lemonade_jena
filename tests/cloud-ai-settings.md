@@ -3,6 +3,10 @@
 The top navigation **Cloud AI setting** button opens AI JENA configuration.
 Add a provider, enter its API key and exact model ID, assign it to Chat, Plan,
 or Agent, then save. Each role can keep using the selected local model instead.
+Chat의 Model 목록에서도 저장된 클라우드 연결을 이름·공급자·모델 ID로 검색하고 선택할 수 있습니다.
+클라우드 연결을 선택하면 Chat 역할에 저장되며, 로컬 모델을 선택하면 Chat 역할은 로컬로 전환됩니다.
+Plan과 Agent의 역할 설정은 유지됩니다.
+
 The same connection can serve all three roles; multiple connections to one
 provider can use different models and token budgets.
 

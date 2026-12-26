@@ -82,3 +82,41 @@ test('cloud chat sends and receives with the local server offline', async ({ pag
   expect(requests[0]).toMatchObject({ model: 'llama-3.3-70b-versatile', max_tokens: 4096 });
 });
 
+test('chat picker selects saved providers independently and switches back to local', async ({ page }) => {
+  await offlineServer(page);
+  await page.addInitScript(() => {
+    const profile = { provider: 'custom', baseUrl: 'https://cloud.example.com/v1', model: 'shared-model', contextTokens: 32768, maxOutputTokens: 4096, temperature: 0.2, timeoutSeconds: 60 };
+    localStorage.setItem('jena_cloud_ai_settings_v1', JSON.stringify({
+      profiles: [{ ...profile, id: 'first', name: 'First provider' }, { ...profile, id: 'second', name: 'Second provider' }],
+      roles: { chat: 'local', plan: 'first', agent: 'second' },
+    }));
+  });
+  let requests = 0;
+  await page.route('https://cloud.example.com/v1/chat/completions', async route => {
+    requests++;
+    expect(route.request().postDataJSON().model).toBe('shared-model');
+    await route.fulfill({ json: { choices: [{ message: { role: 'assistant', content: 'Selected provider reply.' }, finish_reason: 'stop' }] } });
+  });
+  await page.goto('/');
+  const picker = page.locator('.composer__model-button');
+  await picker.click();
+  await page.getByRole('option', { name: 'Cloud AI · First provider · shared-model', exact: true }).click();
+  await expect(picker).toContainText('First provider');
+  await picker.click();
+  await page.locator('.composer__model-search input').fill('Second provider');
+  await expect(page.getByRole('option', { name: 'Cloud AI · First provider · shared-model', exact: true })).toHaveCount(0);
+  const second = page.getByRole('option', { name: 'Cloud AI · Second provider · shared-model', exact: true });
+  await second.focus();
+  await second.press('Enter');
+  await expect(picker).toContainText('Second provider');
+  await page.locator('.composer__input').fill('Hello from the selected provider');
+  await page.locator('.composer__send').click();
+  await expect(page.locator('.message--assistant').last()).toContainText('Selected provider reply.');
+  expect(requests).toBe(1);
+  await picker.click();
+  await page.locator('.composer__model-results [data-row-id="Bonsai-8B-gguf"]').click();
+  await expect(picker).toContainText('Bonsai-8B-gguf');
+  const roles = await page.evaluate(() => JSON.parse(localStorage.getItem('jena_cloud_ai_settings_v1')!).roles);
+  expect(roles).toEqual({ chat: 'local', plan: 'first', agent: 'second' });
+});
+

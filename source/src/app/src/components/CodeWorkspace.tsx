@@ -1,7 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js';
 import FilePathMenu, { projectLocation, type FilePathTarget } from './FilePathMenu';
 import ProjectFileTree from './ProjectFileTree';
+import EditorSearch from './EditorSearch';
+import { changedLines, createHistory, recordEdit, moveHistory, readHistory, writeHistory, listHistories, type EditorHistory } from '../features/chatHistory/editorHistory';
+import { editLines, type EditorEdit } from '../features/chatHistory/editorCommands';
 import MarkdownMessage from './MarkdownMessage';
 import { compressSelection, DOCUMENT_EDIT, IMPORT_CODE_SELECTION, IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, REPLACE_CODE_SELECTION, type CodeSelection, type CodeReplacement, type DocumentEdit } from '../features/chatHistory/codeSelection';
 import { validateFiles, saveGeneratedFile, type GeneratedFile } from '../features/chatHistory/generatedFiles';
@@ -51,6 +54,12 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const closePathMenu = React.useCallback(() => setPathTarget(null), []);
   const [open, setOpen] = useState(false);
   const [tabs, setTabs] = useState<FileTab[]>([]);
+  const histories = useRef(new Map<number, EditorHistory>());
+  const loadingHistory = useRef(new Set<number>());
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [backups, setBackups] = useState<EditorHistory[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
   const [activeId, setActiveId] = useState<number | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(true);
   const [editorOpen, setEditorOpen] = useState(true);
@@ -59,12 +68,14 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'code' | 'edit' | 'preview'>('code');
+  const [search, setSearch] = useState<{ replace: boolean; seed: string; request: number } | null>(null);
   const [newName, setNewName] = useState('');
   const [preview, setPreview] = useState('');
   const [previewWarnings, setPreviewWarnings] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const numbersRef = useRef<HTMLPreElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const pendingSelection = useRef<(EditorEdit & { tabId: number; direction: 'forward' | 'backward' | 'none' }) | null>(null);
   const highlightRef = useRef<HTMLPreElement>(null);
   const sourceRef = useRef<HTMLElement>(null);
   const selectionTargets = useRef(new Map<string, SelectionTarget>());
@@ -75,11 +86,100 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const tab = tabs.find(file => file.id === activeId);
-  const locked = disabled || busy || streamingTab !== null;
+  const locked = disabled || busy || streamingTab !== null || Boolean(tab && !histories.current.has(tab.id));
   const native = Boolean(window.__TAURI_INTERNALS__);
   const isHtml = Boolean(tab && /\.html?$/i.test(tab.name));
   const isMarkdown = Boolean(tab && /\.(md|markdown)$/i.test(tab.name));
   const canWriteProject = Boolean(tab?.project && tab.project.id === project?.id);
+  const history = tab ? histories.current.get(tab.id) : undefined;
+  const persistHistory = (id: number, next: EditorHistory) => {
+    histories.current.set(id, next);
+    setHistoryVersion(version => version + 1);
+    void writeHistory(next).catch(error => setHistoryError(`편집 이력 저장 실패: ${String(error)}. 파일을 별도로 저장하세요.`));
+  };
+  useEffect(() => {
+    for (const file of tabs) {
+      const saved = histories.current.get(file.id);
+      if (saved) {
+        if (saved.content !== file.content) persistHistory(file.id, recordEdit(saved, file.content));
+      } else if (!loadingHistory.current.has(file.id)) {
+        loadingHistory.current.add(file.id);
+        // Project paths survive reconnects. Imported files get isolated identities to avoid same-name collisions.
+        const key = file.project ? `project:${file.project.path.toLowerCase()}:${file.name.toLowerCase()}` : `document:${crypto.randomUUID()}`;
+        void readHistory(key).then(previous => {
+          const current = tabsRef.current.find(tab => tab.id === file.id);
+          if (!current) return;
+          const initial = previous || createHistory(key, file.name, file.original ?? '');
+          persistHistory(file.id, recordEdit(initial, current.content));
+        }).catch(error => {
+          const current = tabsRef.current.find(tab => tab.id === file.id);
+          if (current) histories.current.set(file.id, recordEdit(createHistory(key, file.name, file.original ?? ''), current.content));
+          setHistoryError(`IndexedDB에 접근하지 못했습니다: ${String(error)}. 현재 Undo 기록은 이 창에서만 유지됩니다.`);
+          setHistoryVersion(version => version + 1);
+        });
+      }
+    }
+  }, [tabs]);
+  const restoreRevision = (next: EditorHistory, message: string) => {
+    if (!tab || locked) return;
+    const before = tab.content.replace(/\r\n/g, '\n');
+    const content = next.content.replace(/\r\n/g, '\n');
+    let end = before.length, nextEnd = content.length;
+    while (end > 0 && nextEnd > 0 && before[end - 1] === content[nextEnd - 1]) { end--; nextEnd--; }
+    pendingSelection.current = { tabId: tab.id, content, start: nextEnd, end: nextEnd, direction: 'none' };
+    positions.current.set(tab.id, { content: next.content, start: sourceOffset(next.content, nextEnd), end: sourceOffset(next.content, nextEnd) });
+    persistHistory(tab.id, next);
+    setTabs(current => current.map(file => file.id === tab.id ? { ...file, content: next.content } : file));
+    setStatus(`${message} 확인 후 파일 저장(Ctrl+S)을 누르세요.`);
+  };
+  const undo = (redo = false) => {
+    if (!tab || locked) return;
+    const current = histories.current.get(tab.id);
+    if (!current) return;
+    // Include the latest render even if its recording effect has not run yet.
+    const latest = recordEdit(current, tab.content);
+    const next = moveHistory(latest, latest.cursor + (redo ? 1 : -1));
+    if (next.cursor === latest.cursor) return;
+    restoreRevision(next, redo ? '다시 실행했습니다.' : '실행을 취소했습니다.');
+  };
+
+  const openSearch = (replace: boolean) => {
+    if (!tab) return;
+    rememberPosition();
+    const saved = positions.current.get(tab.id);
+    const seed = saved?.content === tab.content ? tab.content.slice(saved.start, saved.end).replace(/\r\n/g, '\n') : '';
+    setEditorOpen(true); setMode('edit');
+    setSearch(current => ({ replace, seed, request: (current?.request ?? 0) + 1 }));
+  };
+  const applyEditorEdit = (edit: EditorEdit) => {
+    const editor = editorRef.current;
+    if (!tab || !editor || locked) return;
+    const direction = editor.selectionDirection;
+    const before = editor.value;
+    if (before === edit.content) { editor.focus(); editor.setSelectionRange(edit.start, edit.end, direction); return; }
+    pendingSelection.current = { ...edit, tabId: tab.id, direction };
+    let start = 0;
+    while (start < before.length && start < edit.content.length && before[start] === edit.content[start]) start++;
+    let end = before.length; let nextEnd = edit.content.length;
+    while (end > start && nextEnd > start && before[end - 1] === edit.content[nextEnd - 1]) { end--; nextEnd--; }
+    editor.focus(); editor.setSelectionRange(start, end);
+    // Native insertion keeps keyboard edits in the WebView's undo history.
+    document.execCommand('insertText', false, edit.content.slice(start, nextEnd));
+    const content = tab.content.includes('\r\n') ? edit.content.replace(/\n/g, '\r\n') : edit.content;
+    positions.current.set(tab.id, { content, start: sourceOffset(content, edit.start), end: sourceOffset(content, edit.end) });
+    setTabs(current => current.map(file => file.id === tab.id ? { ...file, content } : file));
+  };
+  useLayoutEffect(() => {
+    const edit = pendingSelection.current;
+    const editor = editorRef.current;
+    if (!edit || !editor || edit.tabId !== tab?.id || editor.value !== edit.content) return;
+    pendingSelection.current = null;
+    editor.setSelectionRange(edit.start, edit.end, edit.direction);
+    const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+    const top = (edit.content.slice(0, edit.start).split('\n').length - 1) * lineHeight;
+    if (top < editor.scrollTop || top + lineHeight > editor.scrollTop + editor.clientHeight) editor.scrollTop = Math.max(0, top - editor.clientHeight / 2);
+    syncEditorScroll();
+  }, [tab?.content, tab?.id, mode]);
 
   const rememberPosition = () => {
     if (!tab || mode === 'preview') return;
@@ -184,6 +284,9 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   };
   const save = async () => {
     if (!tab) return;
+    const snapshot = histories.current.get(tab.id);
+    if (!snapshot) throw new Error('원본 보관이 끝난 후 저장해 주세요.');
+    await writeHistory(recordEdit(snapshot, tab.content));
     if (canWriteProject && tab.project) {
       await writeProjectFiles(tab.project, [{ name: tab.name, content: tab.content, expectedContent: tab.original }]);
       setStatus(`${tab.name} 저장 완료`);
@@ -364,6 +467,11 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     }
     return content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }, [tab?.content, language.language]);
+  const changes = useMemo(() => changedLines(history?.baseline ?? tab?.original ?? '', tab?.content ?? ''), [tab?.content, tab?.original, historyVersion]);
+  const shaded = useMemo(() => {
+    // Keep highlight.js multiline token spans intact; line marks are positioned behind the text.
+    return <span className="code-workspace__change-marks" aria-hidden="true">{Array.from(changes, line => <i key={line} style={{ top: `${line * 1.65}em` }} />)}</span>;
+  }, [changes]);
   const lineCount = tab?.content.split('\n').length || 1;
   const numbers = Array.from({ length: Math.min(lineCount, 20000) }, (_, index) => index + 1).join('\n');
 
@@ -386,6 +494,13 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     const rect = element.getBoundingClientRect();
     setPathTarget({ path: element.dataset.copyPath, relative: element.dataset.relativePath === 'true', x: event.clientX || rect.left, y: event.clientY || rect.bottom, element });
   }} id="code-workspace-panel" role="region" hidden={!open || !visible} className={`code-workspace code-workspace--docked${explorerOpen ? '' : ' is-explorer-collapsed'}${editorOpen ? '' : ' is-editor-collapsed'}`} aria-label="코드 작업실" style={{ flexBasis: editorOpen ? `${width}%` : explorerOpen ? '260px' : '64px' }} onKeyDown={event => {
+    if (event.nativeEvent.isComposing) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase()) && tab && !(event.target instanceof HTMLInputElement)) {
+      event.preventDefault(); event.stopPropagation(); undo(event.key.toLowerCase() === 'y' || event.shiftKey); return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && ['f', 'h'].includes(event.key.toLowerCase()) && tab) {
+      event.preventDefault(); event.stopPropagation(); openSearch(event.key.toLowerCase() === 'h'); return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') { event.preventDefault(); event.stopPropagation(); if (!locked) void run(importSelection); }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); if (!locked) void run(save); }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); if (!locked) inputRef.current?.click(); }
@@ -405,6 +520,13 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
           {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(disconnectProject)}>프로젝트 연결 해제</button>}
         </div>}
         <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => inputRef.current?.click()}>내 파일 열기</button>
+        <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setBackups(await listHistories()); })}>보관된 편집 복구</button>
+        {backups && <div className="code-workspace__backups"><button type="button" className="btn btn--ghost" onClick={() => setBackups(null)}>복구 목록 닫기</button>{backups.length === 0 && <p>보관된 이력이 없습니다.</p>}{backups.map(saved => <button key={saved.key} type="button" className="code-workspace__file" disabled={locked} title={saved.key} onClick={() => {
+          addTab({ name: saved.name, content: saved.content }, 'generated', undefined, true, ++nextGroup);
+          const created = tabsRef.current.at(-1)!;
+          persistHistory(created.id, { ...saved, key: `document:${crypto.randomUUID()}` });
+          setMode('edit'); setBackups(null); setStatus('보관 내용을 별도 탭으로 복구했습니다. 저장 위치를 선택해 저장하세요.');
+        }}>{saved.name} · {new Date(saved.updated).toLocaleString()}</button>)}</div>}
         <input hidden type="file" multiple ref={inputRef} onChange={event => {
           const files = Array.from(event.target.files || []); event.target.value = '';
           void run(async () => {
@@ -435,6 +557,14 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             <span data-copy-path={tab.project ? projectLocation(tab.project.path, tab.name) : tab.name} data-relative-path={tab.project ? undefined : "true"} tabIndex={0} title={tab.name}>{tab.name}</span>
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'code'} onClick={() => setMode('code')}>코드 보기</button>
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'edit'} disabled={locked} onClick={() => setMode('edit')}>편집</button>
+            <button type="button" className="btn btn--ghost" disabled={locked || !history?.cursor} onClick={() => undo()}>실행 취소 (Ctrl+Z)</button>
+            <button type="button" className="btn btn--ghost" disabled={locked || !history || history.cursor >= history.edits.length} onClick={() => undo(true)}>다시 실행 (Ctrl+Y)</button>
+            <button type="button" className="btn btn--ghost" disabled={locked || !history || history.baseline === tab.content} onClick={() => {
+              if (history) { persistHistory(tab.id, { ...recordEdit(history, tab.content), baseline: tab.content }); setStatus('변경을 확정했습니다. 이전 원본과 Undo 기록은 유지됩니다. 디스크 저장은 Ctrl+S를 누르세요.'); }
+            }}>변경 확정</button>
+            <button type="button" className="btn btn--ghost" disabled={locked || !history} aria-expanded={historyOpen} onClick={() => setHistoryOpen(current => !current)}>편집 이력 · 복구</button>
+            <button type="button" className="btn btn--ghost" onClick={() => openSearch(false)}>찾기 (Ctrl+F)</button>
+            <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => openSearch(true)}>바꾸기 (Ctrl+H)</button>
             {isHtml && <button type="button" className="btn btn--ghost" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>HTML 미리보기</button>}
             {isMarkdown && <button type="button" className="btn btn--ghost" aria-label="PV · Markdown 미리보기" title="Markdown 문서를 렌더링해서 봅니다" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>PV</button>}
             <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(save)}>{canWriteProject ? '파일 저장' : '다운로드로 저장'} (Ctrl+S)</button>
@@ -446,6 +576,16 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
               void run(async () => { const content = await readProjectFile(tab.project!, tab.name); setTabs(current => current.map(file => file.id === tab.id ? { ...file, content, original: content } : file)); setStatus('디스크에서 다시 읽었습니다.'); });
             }}>다시 읽기</button>}
           </div>
+          {historyError && <div role="alert" className="code-workspace__history-error">{historyError}</div>}
+          {historyOpen && history && <div className="code-workspace__history">
+            <p>음영: 마지막 확정 이후 변경 · 삭제는 인접 줄에 표시 · 저장과 확정은 별도입니다. 최근 최대 2,000단계(변경 텍스트 약 20MB)를 보관합니다. 복구는 편집기에만 적용됩니다.</p>
+            <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => restoreRevision(recordEdit(history, history.initial), '최초 원본으로 복구했습니다.')}>최초 원본 복구</button>
+            <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => restoreRevision(recordEdit(history, history.baseline), '확정본으로 복구했습니다.')}>확정본 복구</button>
+            <label>기록 시점<select aria-label="편집 이력 시점" disabled={locked} value={history.cursor} onChange={event => restoreRevision(moveHistory(history, Number(event.target.value)), '선택한 시점으로 복구했습니다.')}>
+              <option value={0}>보관 시작</option>{history.edits.map((edit, index) => <option key={index} value={index + 1}>{index + 1} · {new Date(edit.at).toLocaleString()} · −{edit.removed.length} / +{edit.inserted.length}자</option>)}
+            </select></label>
+          </div>}
+          {search && mode === 'edit' && <EditorSearch key={tab.id} content={tab.content} editor={editorRef} {...search} locked={locked} onEdit={applyEditorEdit} onClose={() => setSearch(null)} />}
           {mode === 'preview' && isMarkdown ? <div className="code-workspace__markdown-preview" role="region" aria-label={`${tab.name} Markdown 미리보기`} tabIndex={0}>
             {tab.content.trim() ? <MarkdownMessage content={tab.content} /> : <p className="code-workspace__markdown-empty">빈 Markdown 문서입니다. 편집에서 내용을 입력하세요.</p>}
           </div> : mode === 'preview' && isHtml ? <div className="code-workspace__preview">
@@ -455,18 +595,24 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
           </div> : <div className="code-workspace__code-area">
             <pre className="code-workspace__numbers" aria-hidden="true" ref={numbersRef}>{numbers}</pre>
             {mode === 'edit' ? <div className="code-workspace__edit-layer">
-              <pre aria-hidden="true" ref={highlightRef} className="code-workspace__source code-workspace__highlight"><code className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted + '\n' }} /></pre>
+              <pre aria-hidden="true" ref={highlightRef} className="code-workspace__source code-workspace__highlight"><span className="code-workspace__marked-source">{shaded}<code className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted + '\n' }} /></span></pre>
               <textarea aria-label="코드 파일 내용" className="code-workspace__textarea" wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" ref={editorRef} disabled={locked} value={tab.content} onSelect={rememberPosition} onBlur={rememberPosition} onScroll={syncEditorScroll} onChange={event => {
-              const content = event.target.value;
-              positions.current.set(tab.id, { content, start: event.target.selectionStart, end: event.target.selectionEnd });
+              const content = tab.content.includes('\r\n') ? event.target.value.replace(/\n/g, '\r\n') : event.target.value;
+              positions.current.set(tab.id, { content, start: sourceOffset(content, event.target.selectionStart), end: sourceOffset(content, event.target.selectionEnd) });
               setTabs(current => current.map(file => file.id === tab.id ? { ...file, content } : file));
             }} onKeyDown={event => {
+              if (event.nativeEvent.isComposing || locked) return;
+              if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && (!event.shiftKey || event.key === 'ArrowDown')) {
+                event.preventDefault(); event.stopPropagation();
+                const target = event.currentTarget;
+                const edit = editLines(target.value, target.selectionStart, target.selectionEnd, event.shiftKey ? 'duplicate' : event.key === 'ArrowUp' ? 'up' : 'down');
+                if (edit) applyEditorEdit(edit);
+                return;
+              }
               if (event.key !== 'Tab') return;
               event.preventDefault(); const target = event.currentTarget; const start = target.selectionStart; const end = target.selectionEnd;
-              const content = tab.content.slice(0, start) + '  ' + tab.content.slice(end);
-              setTabs(current => current.map(file => file.id === tab.id ? { ...file, content } : file));
-              requestAnimationFrame(() => { target.selectionStart = target.selectionEnd = start + 2; });
-            }} /></div> : <pre className="code-workspace__source" tabIndex={0} onMouseUp={event => event.currentTarget.focus({ preventScroll: true })} onScroll={event => { if (numbersRef.current) numbersRef.current.scrollTop = event.currentTarget.scrollTop; }}><code ref={sourceRef} className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted }} /></pre>}
+              applyEditorEdit({ content: target.value.slice(0, start) + '  ' + target.value.slice(end), start: start + 2, end: start + 2 });
+            }} /></div> : <pre className="code-workspace__source" tabIndex={0} onMouseUp={event => event.currentTarget.focus({ preventScroll: true })} onScroll={event => { if (numbersRef.current) numbersRef.current.scrollTop = event.currentTarget.scrollTop; }}><span className="code-workspace__marked-source">{shaded}<code ref={sourceRef} className={`hljs language-${language.language}`} dangerouslySetInnerHTML={{ __html: highlighted }} /></span></pre>}
           </div>}
           <footer><span>{language.label} · UTF-8 · {lineCount} 줄 · {new TextEncoder().encode(tab.content).length.toLocaleString()} bytes</span><span>{dirty(tab) ? '저장하지 않은 변경' : '열린 내용'} · {canWriteProject ? '프로젝트 파일' : '다운로드로 저장 가능'}</span></footer>
         </> : <div className="code-workspace__empty"><h3>파일을 열어 내용을 확인하세요</h3><p>왼쪽 탐색기 또는 내 파일 열기로 Python, JavaScript, HTML, CSS, 텍스트, 배치 파일 등을 열 수 있습니다.</p><p>생성된 답변의 파일 열기 버튼에서도 이 작업실을 사용할 수 있습니다.</p></div>}

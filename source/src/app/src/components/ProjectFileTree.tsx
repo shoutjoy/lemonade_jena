@@ -61,7 +61,7 @@ function DirectoryListing(props: ListingProps) {
   }, [refresh, visible]);
   return <div className="project-directory-listing" data-directory={directory} aria-busy={loading}>
     {directory === '' && <div className="project-directory-meta"><span>현재 폴더 {total.toLocaleString()}개 항목 · 숨김 항목 포함</span><button type="button" className="btn btn--ghost" disabled={loading} onClick={() => void refresh()}>파일 목록 새로고침</button></div>}
-    {entries.map(entry => entry.kind === 'directory' && !entry.blockedReason
+    {[...entries].sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.name.localeCompare(b.name, undefined, { numeric: true })).map(entry => entry.kind === 'directory' && !entry.blockedReason
       ? <DirectoryFolder key={entry.path} {...props} entry={entry} />
       : <button key={entry.path} type="button" className={`code-workspace__file${entry.path === active ? ' is-active' : ''}${entry.blockedReason ? ' is-blocked' : ''}`} data-copy-path={projectLocation(project.path, entry.path)} aria-current={entry.path === active ? 'true' : undefined} title={entry.blockedReason ? `${entry.path} — ${entry.blockedReason}` : entry.path} disabled={disabled} onClick={() => entry.blockedReason ? onError(entry.blockedReason) : onOpen(entry.path)}><span aria-hidden="true">{entry.blockedReason ? '잠금' : entry.kind === 'link' ? '링크' : entry.name.split('.').pop()?.slice(0, 8).toUpperCase()}</span>{entry.name}</button>)}
     {error && <div className="project-directory-error" role="status">{error}<button type="button" className="btn btn--ghost" onClick={() => void refresh()}>다시 시도</button></div>}
@@ -80,5 +80,18 @@ function DirectoryFolder({ entry, ...props }: ListingProps & { entry: ProjectDir
 
 export default function ProjectFileTree(props: Omit<ListingProps, 'directory' | 'collapse'>) {
   const [collapse, setCollapse] = useState(0);
-  return <><button type="button" className="btn btn--ghost" onClick={() => setCollapse(value => value + 1)}>모든 폴더 접기</button><nav aria-label="프로젝트 탐색기"><DirectoryListing {...props} directory="" collapse={collapse} /></nav></>;
+  const [expanded, setExpanded] = useState(true);
+  const displayPath = props.project.path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '');
+  const rootName = displayPath.split(/[\\/]/).pop() || displayPath;
+  return <>
+    <button type="button" className="btn btn--ghost" onClick={() => setCollapse(value => value + 1)}>모든 폴더 접기</button>
+    <nav aria-label="프로젝트 탐색기">
+      <details className="code-workspace__folder code-workspace__root" open={expanded} onToggle={event => {
+        if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
+      }}>
+        <summary data-copy-path={props.project.path} title={displayPath}><strong>{rootName}</strong><small>{displayPath}</small></summary>
+        <div>{expanded && <DirectoryListing {...props} directory="" visible={props.visible && expanded} collapse={collapse} />}</div>
+      </details>
+    </nav>
+  </>;
 }

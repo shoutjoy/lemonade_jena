@@ -2,6 +2,62 @@ import { expect, test, type Page } from '@playwright/test';
 
 const model = 'Qwen3.5-4B-GGUF';
 
+test('editor persists granular undo, confirmed baseline and recovery across reload', async ({ page }) => {
+  await nativeProject(page, { 'app.js': 'one\ntwo\nthree' });
+  await mockModel(page);
+  const openFile = async () => {
+    await page.goto('/#/agent');
+    await expect(page.locator('#code-workspace-panel')).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:open-code-workspace', { detail: { projectFile: 'app.js' } })));
+    await expect(page.getByLabel('코드 파일 내용', { exact: true })).toBeEnabled();
+  };
+  await openFile();
+  const workspace = page.locator('#code-workspace-panel');
+  const editor = page.getByLabel('코드 파일 내용', { exact: true });
+  await editor.focus();
+  await editor.press('Control+End');
+  await editor.pressSequentially('xy');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('one\ntwo\nthreex');
+  await editor.press('Control+Shift+z');
+  await expect(editor).toHaveValue('one\ntwo\nthreexy');
+  await editor.fill('ONE\ntwo\nthree');
+  await editor.fill('ONE\ntwo\nTHREE');
+  await expect(workspace.locator('.code-workspace__change-marks i')).toHaveCount(2);
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('ONE\ntwo\nthree');
+  await editor.press('Control+y');
+  await expect(editor).toHaveValue('ONE\ntwo\nTHREE');
+  await editor.press('Control+s');
+  await expect(workspace.locator('[role="status"]')).toContainText('저장 완료');
+  await expect(workspace.locator('.code-workspace__change-marks i')).toHaveCount(2);
+  await workspace.getByRole('button', { name: '변경 확정', exact: true }).click();
+  await expect(workspace.locator('.code-workspace__change-marks i')).toHaveCount(0);
+  await editor.fill('draft');
+  // Wait for the IndexedDB transaction, then reopen the same project with its disk contents.
+  await expect.poll(() => page.evaluate(() => new Promise<string>(resolve => {
+    const request = indexedDB.open('lemonade-editor-history', 1);
+    request.onsuccess = () => {
+      const database = request.result;
+      const read = database.transaction('files').objectStore('files').getAll();
+      read.onsuccess = () => { resolve(read.result.find((file: any) => file.key.startsWith('project:'))?.content); database.close(); };
+    };
+  }))).toBe('draft');
+  page.on('dialog', dialog => dialog.accept());
+  await page.reload();
+  await openFile();
+  await expect(editor).toHaveValue('one\ntwo\nthree');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('draft');
+  await workspace.getByRole('button', { name: '편집 이력 · 복구', exact: true }).click();
+  await workspace.getByRole('button', { name: '확정본 복구', exact: true }).click();
+  await expect(editor).toHaveValue('ONE\ntwo\nTHREE');
+  await workspace.getByRole('button', { name: '최초 원본 복구', exact: true }).click();
+  await expect(editor).toHaveValue('one\ntwo\nthree');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('ONE\ntwo\nTHREE');
+});
+
 test('Agent, Plan and code analysis select providers and their models', async ({ page }) => {
   await mockModel(page);
   await page.addInitScript(() => {
@@ -56,7 +112,18 @@ async function nativeProject(page: Page, initialFiles: Record<string, string> = 
       invoke: async (command: string, args: Record<string, any> = {}) => {
         if (command === 'restore_project' || command === 'select_project') return { id: 'test-project', path: 'C:\\Agent Test Project' };
         if (command === 'list_project_files') return { files: Object.keys(files), directories: [], truncated: false };
-        if (command === 'list_project_directory') return { entries: [], total: 0, nextOffset: null };
+        if (command === 'list_project_directory') {
+          const directory = args.name || '';
+          const prefix = directory ? directory + '/' : '';
+          const entries = new Map<string, { name: string; path: string; kind: string }>();
+          for (const path of Object.keys(files)) {
+            if (!path.startsWith(prefix)) continue;
+            const rest = path.slice(prefix.length);
+            const name = rest.split('/')[0];
+            entries.set(name, { name, path: prefix + name, kind: rest.includes('/') ? 'directory' : 'file' });
+          }
+          return { entries: [...entries.values()], total: entries.size, nextOffset: null };
+        }
         if (command === 'read_project_file') return files[args.name];
         if (command === 'write_project_files') { for (const file of args.files) files[file.name] = file.content; return; }
         if (command === 'run_project_command') { host.__agentExecutedCommands.push(args.command); return { stdout: 'test passed', stderr: '', exitCode: 0, timedOut: false }; }
@@ -78,12 +145,98 @@ async function nativeProject(page: Page, initialFiles: Record<string, string> = 
   }, initialFiles);
 }
 
+test('editor moves lines and selections, duplicates text, undoes and preserves CRLF on save', async ({ page }) => {
+  await nativeProject(page, { 'app.js': 'one\r\ntwo\r\nthree\r\nfour' });
+  await mockModel(page);
+  await page.goto('/#/agent');
+  await expect(page.locator('.code-workspace__root > summary')).toContainText('Agent Test Project');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:open-code-workspace', { detail: { projectFile: 'app.js' } })));
+  const editor = page.getByLabel('코드 파일 내용', { exact: true });
+  await expect(editor).toHaveValue('one\ntwo\nthree\nfour');
+  const select = async (start: number, end = start) => {
+    await editor.focus();
+    await editor.evaluate((element: HTMLTextAreaElement, range) => element.setSelectionRange(range[0], range[1]), [start, end]);
+  };
+  await select(5);
+  await editor.press('Alt+ArrowUp');
+  await expect(editor).toHaveValue('two\none\nthree\nfour');
+  expect(await editor.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(1);
+  await editor.press('Alt+ArrowUp');
+  await expect(editor).toHaveValue('two\none\nthree\nfour');
+  await editor.press('Alt+ArrowDown');
+  await expect(editor).toHaveValue('one\ntwo\nthree\nfour');
+  await select(4, 14);
+  await editor.press('Alt+ArrowUp');
+  await expect(editor).toHaveValue('two\nthree\none\nfour');
+  expect(await editor.evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd])).toEqual([0, 10]);
+  await editor.press('Alt+ArrowDown');
+  await expect(editor).toHaveValue('one\ntwo\nthree\nfour');
+  await select(5);
+  await editor.press('Shift+Alt+ArrowDown');
+  await expect(editor).toHaveValue('one\ntwo\ntwo\nthree\nfour');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('one\ntwo\nthree\nfour');
+  await select(4, 7);
+  await editor.press('Shift+Alt+ArrowDown');
+  await expect(editor).toHaveValue('one\ntwotwo\nthree\nfour');
+  expect(await editor.evaluate((element: HTMLTextAreaElement) => element.value.slice(element.selectionStart, element.selectionEnd))).toBe('two');
+  await editor.press('Control+s');
+  await expect.poll(() => page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe('one\r\ntwotwo\r\nthree\r\nfour');
+});
+
+test('editor Ctrl+F and Ctrl+H navigate literal matches and replace safely', async ({ page }) => {
+  await nativeProject(page, { 'app.js': 'foo Foo foo\n[foo] end' });
+  await mockModel(page);
+  await page.goto('/#/agent');
+  await expect(page.locator('.code-workspace__root > summary')).toContainText('Agent Test Project');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:open-code-workspace', { detail: { projectFile: 'app.js' } })));
+  const editor = page.getByLabel('코드 파일 내용', { exact: true });
+  await editor.focus();
+  await editor.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 3));
+  await editor.press('Control+f');
+  const find = page.getByRole('search', { name: '현재 파일 찾기 및 바꾸기' });
+  const query = find.getByLabel('찾을 내용', { exact: true });
+  await expect(query).toBeFocused();
+  await expect(query).toHaveValue('foo');
+  await expect(find.locator('output')).toContainText('4개');
+  await query.press('Enter');
+  expect(await editor.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(4);
+  await query.press('Shift+Enter');
+  expect(await editor.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(0);
+  await query.press('Shift+Enter');
+  expect(await editor.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(13);
+  await find.getByLabel('대소문자 구분').check();
+  await expect(find.locator('output')).toContainText('3개');
+  await query.fill('[foo]');
+  await expect(find.locator('output')).toContainText('1개');
+  await query.press('Control+h');
+  await find.getByLabel('찾을 내용', { exact: true }).fill('[foo]');
+  await find.getByLabel('바꿀 내용', { exact: true }).fill('$&');
+  await find.getByRole('button', { name: '바꾸기', exact: true }).click();
+  await expect(editor).toHaveValue('foo Foo foo\n$& end');
+  await editor.press('Control+z');
+  await expect(editor).toHaveValue('foo Foo foo\n[foo] end');
+  await query.fill('foo');
+  await find.getByLabel('대소문자 구분').uncheck();
+  await find.getByLabel('바꿀 내용', { exact: true }).fill('한글');
+  await find.getByRole('button', { name: '모두 바꾸기', exact: true }).click();
+  await expect(editor).toHaveValue('한글 한글 한글\n[한글] end');
+  await query.fill('missing');
+  await expect(find.locator('output')).toHaveText('결과 없음');
+  await query.press('Escape');
+  await expect(find).toHaveCount(0);
+  await expect(editor).toBeFocused();
+});
+
 test('Agent navigation explains browser limitation and requires a native project', async ({ page }) => {
   await mockModel(page);
   await page.goto('/');
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await expect(page).toHaveURL(/#\/agent$/);
-  await expect(page.getByRole('heading', { name: '코딩 에이전트', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '코딩 에이전트', exact: true })).toHaveCount(0);
+  await expect(page.locator('.coding-agent__target')).toBeHidden();
+  await expect(page.locator('.coding-agent__connection')).toBeHidden();
+  await expect(page.locator('#coding-agent-task')).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Lemonade 데스크톱 앱');
   await page.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(page.getByRole('button', { name: '작업 실행', exact: true })).toBeDisabled();
@@ -116,26 +269,28 @@ test('Agent restricts the designated file and provides read-only review and quic
   await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
   await agent.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
-  await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
+  if (!await agent.locator('.coding-agent__settings').evaluate(node => (node as HTMLDetailsElement).open)) await agent.locator('.coding-agent__settings > summary').click();
   const composer = await agent.locator('.coding-agent__composer').boundingBox();
-  const panel = await agent.boundingBox();
+  const panel = await page.locator('.coding-shell--agent').boundingBox();
   expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
   await page.locator('#coding-agent-model').selectOption(model);
   await page.getByLabel('편집할 파일 경로', { exact: true }).fill('app.js');
   await agent.getByRole('button', { name: '파일 지정', exact: true }).click();
   await expect(page.getByLabel('현재 작업 범위')).toContainText('지정 파일 · app.js');
   await expect(agent.getByLabel('승인 후 명령 실행')).toBeDisabled();
+  await agent.locator('.coding-agent__settings > summary').press('Escape');
   await agent.getByRole('button', { name: '오류 수정', exact: true }).click();
   await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
   await expect(agent.locator('.coding-agent__timeline')).toContainText('지정 파일 수정 완료');
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({ 'app.js': 'new', 'other.js': 'keep' });
   expect(toolNames.every(names => !names.includes('run_project_command') && !names.includes('list_project_files'))).toBe(true);
-  await page.getByLabel('작업 방식', { exact: true }).selectOption('review');
+  await agent.getByRole('button', { name: '코드 분석', exact: true }).click();
   await page.getByLabel('작업 명령', { exact: true }).fill('검토해줘');
   await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
   await expect(agent.locator('.coding-agent__timeline')).toContainText('읽기 전용 검토 완료');
   expect(toolNames.at(-1)).toEqual(['read_project_file']);
+  if (!await agent.locator('.coding-agent__settings').evaluate(node => (node as HTMLDetailsElement).open)) await agent.locator('.coding-agent__settings > summary').click();
   await agent.getByRole('button', { name: '대상 해제', exact: true }).click();
   await expect(page.getByLabel('현재 작업 범위')).toContainText('프로젝트 전체');
 });
@@ -160,13 +315,14 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
   await agent.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
-  await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
+  if (!await agent.locator('.coding-agent__settings').evaluate(node => (node as HTMLDetailsElement).open)) await agent.locator('.coding-agent__settings > summary').click();
   const composer = await agent.locator('.coding-agent__composer').boundingBox();
-  const panel = await agent.boundingBox();
+  const panel = await page.locator('.coding-shell--agent').boundingBox();
   expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
   await page.locator('#coding-agent-model').selectOption(model);
-  await expect(agent.locator('.project-workspace summary')).toContainText('Agent Test Project');
+  await expect(page.locator('.code-workspace__root > summary')).toContainText('Agent Test Project');
+  await agent.locator('.coding-agent__settings > summary').press('Escape');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:open-code-workspace', { detail: { projectFile: 'app.js' } })));
   const editor = page.getByLabel('코드 파일 내용', { exact: true });
   await expect(editor).toHaveValue(original);
@@ -190,8 +346,10 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   await expect(editor).toHaveValue('before\nnew\nafter\n');
   await editor.press('Control+s');
   await expect.poll(() => page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe('before\nnew\nafter\n');
+  if (!await agent.locator('.coding-agent__settings').evaluate(node => (node as HTMLDetailsElement).open)) await agent.locator('.coding-agent__settings > summary').click();
   await agent.getByRole('button', { name: '대상 해제', exact: true }).click();
   await editor.fill('before\nlatest\nafter\n');
+  if (!await agent.locator('.coding-agent__settings').evaluate(node => (node as HTMLDetailsElement).open)) await agent.locator('.coding-agent__settings > summary').click();
   await agent.getByRole('button', { name: '현재 파일 지정', exact: true }).click();
   await expect(page.getByLabel('현재 작업 범위')).toContainText('지정 파일 · app.js');
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe('before\nlatest\nafter\n');
@@ -203,6 +361,7 @@ test('editor Ctrl+L routes to Agent, changes only selection, supports undo and C
   });
   await page.keyboard.press('Control+l');
   await expect(page.getByLabel('현재 작업 범위')).toContainText('선택 영역 · app.js · 1~3줄');
+  if (!await agent.locator('.coding-agent__settings').evaluate(node => (node as HTMLDetailsElement).open)) await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__selection summary').click();
   await expect(agent.locator('.coding-agent__selection pre')).toContainText('latest');
   await agent.scrollIntoViewIfNeeded();
@@ -241,12 +400,13 @@ test('native Agent probes tools, changes real project through host, approves com
   await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
   await agent.locator('button[aria-controls="coding-agent-task-panel"]').click();
   await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
-  await agent.locator('.coding-agent__settings > summary').click();
   await agent.locator('.coding-agent__results > summary').click();
+  if (!await agent.locator('.coding-agent__settings').evaluate(node => (node as HTMLDetailsElement).open)) await agent.locator('.coding-agent__settings > summary').click();
   const composer = await agent.locator('.coding-agent__composer').boundingBox();
-  const panel = await agent.boundingBox();
+  const panel = await page.locator('.coding-shell--agent').boundingBox();
   expect(Math.abs(composer!.y + composer!.height - panel!.y - panel!.height)).toBeLessThan(2);
-  await expect(agent.getByRole('heading', { name: '코딩 에이전트', exact: true })).toBeVisible();
+  await expect(agent.getByRole('heading', { name: '코딩 에이전트', exact: true })).toHaveCount(0);
+  await agent.locator('.coding-agent__settings > summary').press('Escape');
   await page.locator('#coding-agent-model').selectOption(model);
   await agent.getByRole('button', { name: '모델 도구 호출 검사', exact: true }).click();
   await expect(agent.locator('.coding-agent__model').getByRole('status')).toContainText('검사 통과');
@@ -299,7 +459,7 @@ test('Agent defaults to Qwen3.5-4B-GGUF beside the request input', async ({ page
   await expect(composer.locator('button[aria-controls="coding-agent-task-panel"]')).toHaveAttribute('aria-expanded', 'false');
   await expect(composer.locator('#coding-agent-task')).toBeVisible();
   await expect(composer.getByRole('button', { name: '작업 실행', exact: true })).toBeVisible();
-  await expect(page.locator('.coding-agent__scroll .coding-agent__target-actions')).toBeVisible();
+  await expect(page.locator('.coding-agent__menu .coding-agent__target-actions')).toBeHidden();
   await expect(composer.locator('.coding-agent__target-actions')).toHaveCount(0);
   await composer.locator('button[aria-controls="coding-agent-model-panel"]').click();
   await composer.locator('button[aria-controls="coding-agent-task-panel"]').click();
@@ -311,17 +471,32 @@ test('Agent defaults to Qwen3.5-4B-GGUF beside the request input', async ({ page
 });
 
 
-test('Model settings remain available in settings and while the composer is scrolled', async ({ page }) => {
-  await nativeProject(page, { 'app.js': 'old' });
+test('Agent menu links to one model picker and one project explorer', async ({ page }, testInfo) => {
+  await nativeProject(page, { 'app.js': 'old', 'src/components/main.ts': 'export {}' });
   await mockModel(page);
   await page.goto('/#/agent');
   const agent = page.locator('.coding-agent');
   await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
   await agent.locator('button[aria-controls="coding-agent-task-panel"]').click();
-  await agent.locator('.coding-agent__settings > summary').click();
-  await expect(agent.locator('#coding-agent-settings-model')).toBeVisible();
-  await expect(agent.locator('#coding-agent-settings-model')).toHaveValue(model);
+  if (!await agent.locator('.coding-agent__settings').evaluate(node => (node as HTMLDetailsElement).open)) await agent.locator('.coding-agent__settings > summary').click();
+  await expect(agent.getByLabel('AI 공급자', { exact: true })).toHaveCount(1);
+  await expect(agent.locator('#coding-agent-settings-model')).toHaveCount(0);
+  await expect(agent.locator('.project-workspace')).toHaveCount(0);
+  await agent.locator('.coding-agent__settings > summary').press('Escape');
+  await agent.getByRole('navigation', { name: 'Agent 메뉴' }).getByRole('button', { name: '프로젝트', exact: true }).click();
+  await expect(page.getByRole('region', { name: '코드 작업실', exact: true })).toBeVisible();
+  await expect(page.locator('.code-workspace__root > summary')).toContainText('Agent Test Project');
+  const explorer = page.getByRole('navigation', { name: '프로젝트 탐색기' });
+  await explorer.locator('summary').filter({ hasText: /^src$/ }).click();
+  await explorer.locator('summary').filter({ hasText: /^components$/ }).click();
+  await expect(explorer.getByRole('button', { name: 'main.ts', exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('agent-menu-project-tree.png') });
+  await page.getByRole('button', { name: '모든 폴더 접기', exact: true }).click();
+  await expect(explorer.getByRole('button', { name: 'main.ts', exact: true })).toBeHidden();
+  await agent.getByRole('navigation', { name: 'Agent 메뉴' }).getByRole('button', { name: '작업 모델', exact: true }).click();
+  await expect(agent.locator('#coding-agent-model')).toBeFocused();
   await agent.locator('.coding-agent__composer').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await agent.getByRole('navigation', { name: 'Agent 메뉴' }).getByRole('button', { name: '작업 모델', exact: true }).click();
   await expect(agent.locator('#coding-agent-model')).toBeInViewport();
 });
 
@@ -395,6 +570,8 @@ test('submitted commands clear the input, queue in order, support cancellation a
   await expect(input).toHaveValue('');
   await expect(input).toBeEditable();
   await expect(submitted).toContainText('첫 번째 작업');
+  await expect(submitted.getByRole('button', { name: '다시요청', exact: true })).toBeDisabled();
+  await expect(submitted.getByRole('button', { name: '편집요청', exact: true })).toBeDisabled();
   await input.fill('취소할 작업');
   await agent.getByRole('button', { name: '대기열에 추가', exact: true }).click();
   await input.fill('세 번째 작업');
@@ -418,6 +595,31 @@ test('submitted commands clear the input, queue in order, support cancellation a
   await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
   await expect(agent.locator('.coding-agent__timeline')).toContainText('첫 번째 작업 완료');
   await expect(agent.locator('.coding-agent__timeline')).toContainText('세 번째 작업 완료');
+  const first = submitted.locator('.coding-agent__submitted-task').first();
+  const actions = first.getByRole('group', { name: '요청 동작' });
+  const textBox = await first.locator('p').boundingBox();
+  const actionsBox = await actions.boundingBox();
+  expect(actionsBox!.y).toBeGreaterThanOrEqual(textBox!.y + textBox!.height);
+  await page.evaluate(() => {
+    const host = window as any;
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = (command: string, args: any) => {
+      if (command === 'plugin:clipboard-manager|write_text') { host.__copiedRequest = args.text; return Promise.resolve(); }
+      return invoke(command, args);
+    };
+  });
+  await actions.getByRole('button', { name: '요청복사', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__copiedRequest)).toBe('첫 번째 작업');
+  await actions.getByRole('button', { name: '편집요청', exact: true }).click();
+  await expect(input).toHaveValue('첫 번째 작업');
+  await expect(input).toBeFocused();
+  expect(started).toEqual(['첫 번째 작업', '세 번째 작업']);
+  await input.fill('수정 중인 요청');
+  await actions.getByRole('button', { name: '다시요청', exact: true }).click();
+  await expect(submitted.locator('.coding-agent__submitted-task--done')).toHaveCount(3);
+  expect(started).toEqual(['첫 번째 작업', '세 번째 작업', '첫 번째 작업']);
+  await expect(input).toHaveValue('수정 중인 요청');
+  await page.screenshot({ path: testInfo.outputPath('agent-request-actions.png') });
 });
 
 for (const outcome of ['stop', 'error']) {
@@ -466,3 +668,123 @@ for (const outcome of ['stop', 'error']) {
     expect(started).toEqual(['첫 작업', '다음 작업']);
   });
 }
+
+test('Agent separates the full-width menu and task dock from the editor', async ({ page }, testInfo) => {
+  await nativeProject(page, { 'src/main.ts': 'export const answer = 42;' });
+  await mockModel(page);
+  await page.goto('/#/agent');
+  const shell = page.locator('.coding-shell--agent');
+  const menu = page.getByRole('navigation', { name: 'Agent 메뉴' });
+  const work = page.getByRole('region', { name: 'Agent 작업', exact: true });
+  const editor = page.getByRole('region', { name: '코드 작업실', exact: true });
+  await expect(editor).toBeVisible();
+  await expect(work.getByLabel('작업 명령', { exact: true })).toBeVisible();
+  const boxes = await Promise.all([shell.boundingBox(), menu.boundingBox(), editor.boundingBox(), work.boundingBox()]);
+  const [frame, top, middle, bottom] = boxes.map(box => box!);
+  expect(Math.abs(top.x - frame.x)).toBeLessThan(2);
+  expect(Math.abs(top.width - frame.width)).toBeLessThan(2);
+  expect(top.y + top.height).toBeLessThanOrEqual(middle.y + 2);
+  expect(middle.y + middle.height).toBeLessThanOrEqual(bottom.y + 2);
+  expect(Math.abs(bottom.x - frame.x)).toBeLessThan(2);
+  expect(Math.abs(bottom.width - frame.width)).toBeLessThan(2);
+  await expect(work.getByRole('button', { name: '작업 실행', exact: true })).toBeInViewport();
+  await expect(work.getByRole('button', { name: '중지', exact: true })).toBeInViewport();
+  await expect(menu.getByRole('textbox')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('agent-separated-menu-work.png') });
+  await menu.getByRole('button', { name: '작업 모델', exact: true }).click();
+  await expect(work.getByLabel('작업 모델', { exact: true })).toBeFocused();
+  await expect(work.getByLabel('작업 모델', { exact: true })).toBeInViewport();
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(menu).toBeHidden();
+  await expect(work).toBeHidden();
+});
+
+test('Agent history persists runs, restores without execution and supports search, reuse and deletion', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  let requests = 0;
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    requests++;
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((message: any) => message.role === 'tool');
+    const call = (name: string, args: unknown) => ({ id: 'history-call', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const probe = body.tools.some((tool: any) => tool.function.name === 'agent_capability_check');
+    const message = probe ? (results.length
+      ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', content: '', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] })
+      : results.length ? { role: 'assistant', content: '히스토리 테스트 완료' }
+        : { role: 'assistant', content: '', tool_calls: [call('write_project_files', { files: [{ name: 'history.txt', content: 'saved content', expectedContent: null }] })] };
+    await route.fulfill({ json: { choices: [{ message, finish_reason: 'tool_calls' in message ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 123, completion_tokens: 45 } } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  await expect(page.locator('.code-workspace__root > summary')).toContainText('Agent Test Project');
+  await page.getByLabel('작업 명령', { exact: true }).fill('히스토리 보존 테스트');
+  await agent.getByRole('button', { name: '작업 실행', exact: true }).click();
+  await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
+  await expect(agent).toContainText('자동 저장됨');
+  const readRecords = () => page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('lemonade-agent-history', 1);
+      request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+    });
+    return new Promise<any[]>((resolve, reject) => {
+      const request = database.transaction('tasks').objectStore('tasks').getAll();
+      request.onsuccess = () => { database.close(); resolve(request.result); }; request.onerror = () => reject(request.error);
+    });
+  });
+  await expect.poll(async () => (await readRecords())[0]?.status).toBe('done');
+  const records = await readRecords();
+  expect(records[0].events.some((event: any) => event.after === 'saved content')).toBe(true);
+  expect(records[0].stats.promptTokens).toBe(123);
+  expect(records[0]).not.toHaveProperty('cloud');
+  const count = requests;
+  await page.reload();
+  await expect(agent.getByRole('region', { name: '저장된 작업', exact: true })).toContainText('히스토리 보존 테스트');
+  await expect(agent.locator('.coding-agent__timeline')).toContainText('히스토리 테스트 완료');
+  expect(requests).toBe(count);
+  expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({});
+  await agent.getByRole('button', { name: '지시 가져오기', exact: true }).click();
+  await expect(page.getByLabel('작업 명령', { exact: true })).toHaveValue('히스토리 보존 테스트');
+  await page.getByLabel('히스토리 검색').fill('no-match');
+  await expect(agent.locator('.coding-agent__history-list article')).toHaveCount(0);
+  await page.getByLabel('히스토리 검색').fill('히스토리');
+  await expect(agent.locator('.coding-agent__history-list article')).toHaveCount(1);
+  await agent.getByRole('button', { name: '새 작업', exact: true }).click();
+  await expect(page.getByLabel('작업 명령', { exact: true })).toHaveValue('');
+  await expect(agent.locator('.coding-agent__history-list article')).toHaveCount(1);
+  page.once('dialog', dialog => dialog.accept());
+  await agent.getByRole('button', { name: '히스토리 삭제: 히스토리 보존 테스트', exact: true }).click();
+  await expect(agent.locator('.coding-agent__history-list article')).toHaveCount(0);
+  await page.reload();
+  await expect(agent.getByRole('button', { name: '히스토리 (0)', exact: true })).toBeVisible();
+});
+
+test('Agent history treats an interrupted run as stopped without resuming commands', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  await page.goto('/#/agent');
+  await expect(page.getByRole('button', { name: '히스토리 (0)', exact: true })).toBeVisible();
+  await page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>(resolve => {
+      const request = indexedDB.open('lemonade-agent-history', 1);
+      request.onsuccess = () => resolve(request.result);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction('tasks', 'readwrite');
+      transaction.objectStore('tasks').put({ id: 'interrupted', task: '중단된 지시', model: 'test-model', scope: 'old-project', mode: 'plan', created: Date.now(), updated: Date.now(), status: 'running', events: [{ kind: 'tool', text: '명령 승인 대기' }] });
+      transaction.oncomplete = () => { database.close(); resolve(); }; transaction.onerror = () => reject(transaction.error);
+    });
+  });
+  let calls = 0;
+  await page.route(/\/api\/v1\/chat\/completions$/, route => { calls++; return route.abort(); });
+  await page.reload();
+  await expect(page.getByRole('region', { name: '저장된 작업', exact: true })).toContainText('중지');
+  await expect(page.locator('.coding-agent__timeline')).toContainText('명령 승인 대기');
+  await expect(page.locator('.coding-agent__approval')).toHaveCount(0);
+  const historyButton = page.locator('.coding-agent__history-list article > button').first();
+  await expect(historyButton).toContainText('중단된 지시');
+  expect((await historyButton.boundingBox())!.height).toBeGreaterThanOrEqual(70);
+  expect(calls).toBe(0);
+  expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual([]);
+});

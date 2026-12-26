@@ -95,10 +95,10 @@ assert.equal(defaults.modelCanAnswerChat({ id: 'image', labels: ['image'], downl
 const chatSource = fs.readFileSync(chatPath, 'utf8');
 const stylesSource = fs.readFileSync(stylesPath, 'utf8');
 assert.match(chatSource, /resolveLastReadyChatModel\(knownModelInfos, lastReadyModelName\)/);
-assert.match(chatSource, /const currentModel = fallbackModelOverride\s*\|\| selectedModel/,
+assert.match(chatSource, /const currentModel = cloudProfile\?\.model \|\| fallbackModelOverride\s*\|\| selectedModel/,
   'an explicitly selected deferred default must not be displaced by a background health refresh');
 assert.match(chatSource, /\|\| preferredDefaultModelName/);
-assert.match(chatSource, /const preparedSnapshot = await ensureChatModelReady\(currentModel, currentKnownModelInfo, convoId\)/);
+assert.match(chatSource, /const preparedSnapshot = requestCloudConfig \? initialSnapshot : await ensureChatModelReady\(currentModel, currentKnownModelInfo, convoId\)/);
 assert.match(chatSource, /await api\.pullModel\(modelName/);
 assert.match(chatSource, /if \(!sawDownload\) return false;[\s\S]*terminal\?\.status === 'error'/,
   'a previous failed download must remain retryable on the next send');
