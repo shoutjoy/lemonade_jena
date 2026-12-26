@@ -3,6 +3,56 @@ use serde_json::Value;
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 use tokio::sync::oneshot;
 
+fn cloud_settings_path() -> Result<std::path::PathBuf, String> {
+    Ok(dirs::data_local_dir().ok_or("로컬 설정 폴더를 찾지 못했습니다.")?
+        .join("lemonade_server").join("user-settings").join("cloud-ai.json"))
+}
+
+#[tauri::command]
+pub(crate) fn load_cloud_ai_settings() -> Result<Value, String> {
+    let path = cloud_settings_path()?;
+    let data = match std::fs::read(&path) {
+        Ok(data) => Some(serde_json::from_slice::<Value>(&data)
+            .map_err(|_| "Cloud AI JSON 파일이 올바르지 않습니다. 파일을 확인하세요.")?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err("Cloud AI JSON 파일을 읽지 못했습니다.".into()),
+    };
+    Ok(serde_json::json!({ "path": path.to_string_lossy(), "data": data }))
+}
+
+fn write_cloud_settings(path: &std::path::Path, data: &Value) -> Result<(), String> {
+    if data.get("version").and_then(Value::as_u64) != Some(1)
+        || !data["settings"]["profiles"].is_array()
+        || !data["settings"]["roles"].is_object()
+        || !data["apiKeys"].is_object() {
+        return Err("Cloud AI 저장 형식이 올바르지 않습니다.".into());
+    }
+    let bytes = serde_json::to_vec_pretty(data).map_err(|_| "Cloud AI JSON 변환 실패")?;
+    if bytes.len() > 1_000_000 { return Err("Cloud AI 설정 파일이 너무 큽니다.".into()); }
+    std::fs::create_dir_all(path.parent().ok_or("저장 경로 오류")?)
+        .map_err(|_| "Cloud AI 설정 폴더를 만들지 못했습니다.")?;
+    let temp = path.with_extension("json.tmp");
+    let result = (|| {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        let mut file = options.open(&temp).map_err(|_| "Cloud AI 임시 파일을 열지 못했습니다.")?;
+        file.write_all(&bytes).and_then(|_| file.sync_all())
+            .map_err(|_| "Cloud AI JSON 파일을 저장하지 못했습니다.")?;
+        drop(file);
+        std::fs::rename(&temp, path).map_err(|_| "Cloud AI JSON 파일을 교체하지 못했습니다.")
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(temp); }
+    result
+}
+
+#[tauri::command]
+pub(crate) fn save_cloud_ai_settings(data: Value) -> Result<(), String> {
+    write_cloud_settings(&cloud_settings_path()?, &data)
+}
+
 #[derive(Default)]
 pub(crate) struct CloudRequests(Mutex<HashMap<String, oneshot::Sender<()>>>);
 

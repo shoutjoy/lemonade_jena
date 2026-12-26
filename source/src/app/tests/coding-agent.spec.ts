@@ -210,6 +210,7 @@ test('editor Ctrl+F and Ctrl+H navigate literal matches and replace safely', asy
   await query.fill('[foo]');
   await expect(find.locator('output')).toContainText('1개');
   await query.press('Control+h');
+  await expect(query).toHaveValue('foo');
   await find.getByLabel('찾을 내용', { exact: true }).fill('[foo]');
   await find.getByLabel('바꿀 내용', { exact: true }).fill('$&');
   await find.getByRole('button', { name: '바꾸기', exact: true }).click();
@@ -787,4 +788,48 @@ test('Agent history treats an interrupted run as stopped without resuming comman
   expect((await historyButton.boundingBox())!.height).toBeGreaterThanOrEqual(70);
   expect(calls).toBe(0);
   expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual([]);
+});
+
+test('Agent docks task commands on each side and keeps six independent tabs', async ({ page }, testInfo) => {
+  await nativeProject(page, { 'src/main.ts': 'export {}' });
+  await mockModel(page);
+  await page.goto('/#/agent');
+  const work = page.getByRole('region', { name: 'Agent 작업', exact: true });
+  const editor = page.getByRole('region', { name: '코드 작업실', exact: true });
+  const input = work.getByLabel('작업 명령', { exact: true });
+  const tabs = work.getByRole('tablist', { name: '작업 명령 탭' });
+  for (let number = 1; number <= 6; number++) {
+    if (number > 1) await work.getByRole('button', { name: '새 작업 명령 추가', exact: true }).click();
+    await input.fill(`탭 ${number}의 독립 작업 명령`);
+  }
+  await expect(tabs.getByRole('tab')).toHaveCount(6);
+  for (let number = 1; number <= 6; number++) {
+    await tabs.getByRole('tab').nth(number - 1).click();
+    await expect(input).toHaveValue(`탭 ${number}의 독립 작업 명령`);
+  }
+  await tabs.getByRole('tab').first().click();
+  await tabs.getByRole('tab').first().press('End');
+  await expect(tabs.getByRole('tab').last()).toBeFocused();
+  await expect(input).toHaveValue('탭 6의 독립 작업 명령');
+  const position = work.getByRole('group', { name: '작업창 위치', exact: true });
+  for (const side of ['왼쪽', '오른쪽', '하단']) {
+    await position.getByRole('button', { name: side, exact: true }).click();
+    await expect(input).toHaveValue('탭 6의 독립 작업 명령');
+    const panel = (await work.boundingBox())!;
+    const code = (await editor.boundingBox())!;
+    if (side === '왼쪽') expect(panel.x + panel.width).toBeLessThanOrEqual(code.x + 2);
+    if (side === '오른쪽') expect(code.x + code.width).toBeLessThanOrEqual(panel.x + 2);
+    if (side === '하단') expect(code.y + code.height).toBeLessThanOrEqual(panel.y + 2);
+    await page.screenshot({ path: testInfo.outputPath(`agent-task-dock-${side}.png`) });
+  }
+  await position.getByRole('button', { name: '오른쪽', exact: true }).click();
+  await page.reload();
+  await expect(work).toHaveAttribute('data-dock', 'right');
+  await expect(position.getByRole('button', { name: '오른쪽', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Explorer', exact: true }).click();
+  await expect(editor).toBeHidden();
+  await expect(input).toBeVisible();
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(input).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(700);
 });

@@ -160,3 +160,26 @@
 .coding-agent__history-list small { display: block; font-weight: 400; overflow-wrap: anywhere; }
 .coding-agent__history-list [aria-pressed="true"] { border-color: var(--agent-blue); background: color-mix(in srgb, var(--agent-blue) 20%, var(--bg-secondary)); }
 .coding-agent__menu { flex-wrap: wrap; }
+
+.coding-agent__dock, .coding-agent__task-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.coding-agent__dock { flex-wrap: wrap; font-size: 12px; }
+.coding-agent__dock .btn, .coding-agent__task-tabs .btn { padding: 5px 9px; font-size: 12px; }
+.coding-agent .coding-agent__dock .btn[aria-pressed="true"], .coding-agent .coding-agent__task-tabs .btn[aria-selected="true"] { border-color: var(--agent-blue); background: var(--agent-blue); color: white; }
+.coding-agent__task-heading { margin-top: 6px; }
+.coding-agent__add-task { padding: 2px 10px !important; font-size: 20px !important; line-height: 1.2 !important; }
+.coding-agent__task-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 7px; }
+.coding-agent__task-tabs .btn { flex-shrink: 0; white-space: nowrap; }
+@media (min-width: 761px) {
+  .coding-shell--agent:has(.coding-agent__composer[data-dock="left"]) { grid-template-columns: minmax(300px, 30%) minmax(0, 1fr) minmax(220px, 24%); grid-template-rows: auto minmax(0, 1fr); }
+  .coding-shell--agent:has(.coding-agent__composer[data-dock="left"]) > .code-workspace { grid-column: 2; }
+  .coding-shell--agent:has(.coding-agent__composer[data-dock="left"]) .coding-agent__scroll { grid-column: 3; }
+  .coding-shell--agent:has(.coding-agent__composer[data-dock="right"]) { grid-template-columns: minmax(0, 1fr) minmax(220px, 24%) minmax(300px, 30%); grid-template-rows: auto minmax(0, 1fr); }
+  .coding-shell--agent .coding-agent__composer[data-dock="left"] { grid-column: 1; grid-row: 2; max-height: none; border-top: 0; border-right: 1px solid var(--border); }
+  .coding-shell--agent .coding-agent__composer[data-dock="right"] { grid-column: 3; grid-row: 2; max-height: none; border-top: 0; border-left: 1px solid var(--border); }
+  .coding-shell--agent .coding-agent__composer:not([data-dock="bottom"]) .coding-agent__composer-tools { margin-left: 0; }
+  .coding-shell--agent:has(> .code-workspace[hidden]):has(.coding-agent__composer[data-dock="left"]) { grid-template-columns: minmax(300px, 35%) minmax(0, 1fr); }
+  .coding-shell--agent:has(> .code-workspace[hidden]):has(.coding-agent__composer[data-dock="left"]) .coding-agent__scroll { grid-column: 2; }
+  .coding-shell--agent:has(> .code-workspace[hidden]):has(.coding-agent__composer[data-dock="right"]) { grid-template-columns: minmax(0, 1fr) minmax(300px, 35%); }
+  .coding-shell--agent:has(> .code-workspace[hidden]):has(.coding-agent__composer[data-dock="right"]) .coding-agent__scroll { grid-column: 1; }
+  .coding-shell--agent:has(> .code-workspace[hidden]) .coding-agent__composer[data-dock="right"] { grid-column: 2; }
+}

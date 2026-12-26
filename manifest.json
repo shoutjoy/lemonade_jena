@@ -9,6 +9,8 @@
     "edit"
   ],
   "appFeatures": [
+    "agent-task-tabs",
+    "movable-agent-task-dock",
     "editor-changed-line-shading",
     "indexeddb-editor-original-baseline",
     "persistent-granular-editor-undo",
@@ -92,7 +94,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "EC4CB56C56A68050FD483D846057D942DE8B1293A9C81CA69C2FC73A346D178B"
+      "sha256": "588B713E1CBD1EF0371D30D855707B7BA4CC9EEFC1C071E701B8EB7C474C57D1"
     },
     {
       "path": "bin\\lemonade-app.cmd",

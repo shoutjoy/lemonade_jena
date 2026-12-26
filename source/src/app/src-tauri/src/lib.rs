@@ -201,6 +201,8 @@ pub fn run() {
             research::search_research,
             cloud_ai::cloud_ai_request,
             cloud_ai::cancel_cloud_ai_request,
+            cloud_ai::load_cloud_ai_settings,
+            cloud_ai::save_cloud_ai_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

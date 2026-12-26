@@ -13,7 +13,7 @@ import { Icon } from './Icon';
 import './CodingAgentView.css';
 
 type Props = { isVisible: boolean; currentModel: string | null; serverModels: ModelInfo[]; onBusyChange: (busy: boolean) => void };
-type QueuedTask = { cloud: CloudSnapshot | null; id: string; task: string; model: string; project: Project | null; targetFile: string; selection?: CodeSelection; mode: AgentMode; allowCommands: boolean; status: 'waiting' | 'running' | 'done' | 'stopped' | 'error' | 'cancelled' };
+type QueuedTask = { tabId?: string; cloud: CloudSnapshot | null; id: string; task: string; model: string; project: Project | null; targetFile: string; selection?: CodeSelection; mode: AgentMode; allowCommands: boolean; status: 'waiting' | 'running' | 'done' | 'stopped' | 'error' | 'cancelled' };
 const taskStatus = { waiting: '대기', running: '실행 중', done: '완료', stopped: '중지', error: '오류', cancelled: '취소' };
 type PendingCommand = { projectPath?: string; command: string; resolve: (approved: boolean) => void };
 
@@ -21,7 +21,27 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const project = useProject();
   const native = Boolean(window.__TAURI_INTERNALS__);
   const [model, setModel] = useState('Qwen3.5-4B-GGUF');
-  const [task, setTask] = useState('');
+  const [taskTabs, setTaskTabs] = useState([{ id: 'task-1', title: '작업 1', text: '' }]);
+  const [activeTaskTab, setActiveTaskTab] = useState('task-1');
+  const task = taskTabs.find(tab => tab.id === activeTaskTab)?.text || '';
+  const setTask: React.Dispatch<React.SetStateAction<string>> = value => setTaskTabs(tabs => tabs.map(tab => tab.id === activeTaskTab ? { ...tab, text: typeof value === 'function' ? value(tab.text) : value } : tab));
+  const addTaskTab = () => {
+    const id = crypto.randomUUID();
+    setTaskTabs(tabs => [...tabs, { id, title: `작업 ${tabs.length + 1}`, text: '' }]);
+    setActiveTaskTab(id);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+  const [dock, setDock] = useState<'bottom' | 'left' | 'right'>(() => {
+    try { const saved = localStorage.getItem('jena_agent_task_dock'); return saved === 'left' || saved === 'right' ? saved : 'bottom'; } catch { return 'bottom'; }
+  });
+  const moveDock = (position: 'bottom' | 'left' | 'right') => {
+    setDock(position);
+    try { localStorage.setItem('jena_agent_task_dock', position); } catch { /* The selected position remains usable for this session. */ }
+  };
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => document.getElementById(`coding-task-tab-${activeTaskTab}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    return () => cancelAnimationFrame(frame);
+  }, [activeTaskTab, dock, taskTabs.length]);
   const [modelOpen, setModelOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -276,7 +296,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     const submittedTask = (inputRef.current?.value ?? task).trim();
     if (!native || !effectiveModel || !(project || selection) || !submittedTask) return;
     if (!controller.current && waiting.length === 0) setQueuePaused(false);
-    setJobs(previous => [...previous, { id: crypto.randomUUID(), task: submittedTask, model: effectiveModel, cloud, project, targetFile, selection, mode, allowCommands, status: 'waiting' }]);
+    setJobs(previous => [...previous, { id: crypto.randomUUID(), tabId: activeTaskTab, task: submittedTask, model: effectiveModel, cloud, project, targetFile, selection, mode, allowCommands, status: 'waiting' }]);
     setTask('');
     if (inputRef.current) { inputRef.current.value = ''; inputRef.current.focus(); }
   };
@@ -460,7 +480,11 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </section>}
     </details>
     </div>
-    <div className="coding-agent__composer" role="region" aria-label="Agent 작업">
+    <div className="coding-agent__composer" data-dock={dock} role="region" aria-label="Agent 작업">
+      <div className="coding-agent__dock" role="group" aria-label="작업창 위치">
+        <span>작업창 위치</span>
+        {([['bottom', '하단'], ['left', '왼쪽'], ['right', '오른쪽']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={dock === value} onClick={() => moveDock(value)}>{label}</button>)}
+      </div>
       <div className="coding-agent__modes" role="group" aria-label="작업 모드">
         {([['edit', 'Agent · 구현'], ['plan', 'Plan · 계획'], ['review', '코드 분석']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={mode === value} disabled={busy} onClick={() => setMode(value)}>{label}</button>)}
       </div>
@@ -483,8 +507,19 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         {[['오류 수정', '오류 원인을 찾고 관련 코드를 수정해줘.'], ['리팩터링', '기존 동작을 유지하면서 코드를 읽기 쉽게 리팩터링해줘.'], ['테스트 추가', '현재 동작을 확인하는 테스트를 추가해줘.'], ['주석·문서', '이 코드의 사용법과 필요한 설명을 정리해줘.']].map(([label, text]) => <button key={label} type="button" className="btn btn--ghost" onClick={() => quickTask(text)}>{label}</button>)}
       </div>
       </div>
-      <label className="coding-agent__input-label" htmlFor="coding-agent-task">작업 명령</label>
-      <div className={`coding-agent__command${busy ? ' coding-agent__command--busy' : ''}`} aria-busy={busy}>
+      <div className="coding-agent__task-heading">
+        <label className="coding-agent__input-label" htmlFor="coding-agent-task">작업 명령</label>
+        <button type="button" className="btn btn--ghost coding-agent__add-task" aria-label="새 작업 명령 추가" title="새 작업 명령 탭 추가" onClick={addTaskTab}>+</button>
+      </div>
+      <div className="coding-agent__task-tabs" role="tablist" aria-label="작업 명령 탭">
+        {taskTabs.map((tab, index) => <button key={tab.id} id={`coding-task-tab-${tab.id}`} type="button" role="tab" aria-selected={activeTaskTab === tab.id} aria-controls="coding-agent-command-panel" tabIndex={activeTaskTab === tab.id ? 0 : -1} className="btn btn--ghost" onClick={() => setActiveTaskTab(tab.id)} onKeyDown={event => {
+          const next = event.key === 'ArrowRight' ? (index + 1) % taskTabs.length : event.key === 'ArrowLeft' ? (index + taskTabs.length - 1) % taskTabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? taskTabs.length - 1 : -1;
+          if (next < 0) return;
+          event.preventDefault(); setActiveTaskTab(taskTabs[next].id);
+          requestAnimationFrame(() => document.getElementById(`coding-task-tab-${taskTabs[next].id}`)?.focus());
+        }}>{tab.title}{tab.text.trim() ? ' •' : ''}{jobs.some(job => job.tabId === tab.id && job.status === 'running') ? ' · 실행 중' : jobs.some(job => job.tabId === tab.id && job.status === 'waiting') ? ' · 대기' : ''}</button>)}
+      </div>
+      <div id="coding-agent-command-panel" role="tabpanel" aria-labelledby={`coding-task-tab-${activeTaskTab}`} className={`coding-agent__command${busy ? ' coding-agent__command--busy' : ''}`} aria-busy={busy}>
       <textarea id="coding-agent-task" ref={inputRef} value={task} onChange={event => setTask(event.target.value)} placeholder={busy ? "다음 작업을 입력하고 Ctrl+Enter로 대기열에 추가하세요." : "예: 지정한 파일의 오류를 수정해줘. Ctrl+Enter로 실행합니다."} rows={3} />
       </div>
       <div className="coding-agent__metrics" aria-label="작업 실행 통계">

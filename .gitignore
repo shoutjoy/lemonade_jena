@@ -23,3 +23,5 @@ jena-backups/
 models/
 *.gguf
 *.safetensors
+**/cloud-ai.json
+**/cloud-ai.json.tmp
