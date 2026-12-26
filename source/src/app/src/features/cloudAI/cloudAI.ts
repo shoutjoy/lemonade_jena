@@ -36,9 +36,11 @@ export async function initializeCloudSettings(): Promise<void> {
       if (key !== undefined && typeof key !== 'string') throw new Error('API 키 형식을 확인하세요.');
       if (key?.trim()) restored.set(profile.id, key.trim());
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
     keys.clear();
     restored.forEach((key, id) => keys.set(id, key));
+    const compact = compactCloudSettings(clean);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+    if (compact.profiles.length !== clean.profiles.length) { persistCloudSettings(compact); await flushCloudSettings(); }
   } catch {
     storageError = 'Cloud AI JSON을 불러오지 못했습니다. 기존 파일 보호를 위해 저장을 중지했습니다. user-settings/cloud-ai.json 파일과 접근 권한을 확인한 뒤 앱을 다시 여세요.';
   }
@@ -104,16 +106,34 @@ export function validateCloudSettings(value: CloudSettings): CloudSettings {
   return { profiles, roles };
 }
 
+export function compactCloudSettings(settings: CloudSettings): CloudSettings {
+  const profiles: CloudProfile[] = [];
+  const aliases = new Map<string, string>();
+  for (const profile of settings.profiles) {
+    const { id: _, ...fields } = profile;
+    const match = profiles.find(candidate => {
+      const { id: __, ...other } = candidate;
+      return JSON.stringify(fields) === JSON.stringify(other)
+        && (!keys.get(profile.id) || !keys.get(candidate.id) || keys.get(profile.id) === keys.get(candidate.id));
+    });
+    if (match) {
+      aliases.set(profile.id, match.id);
+      if (!keys.has(match.id) && keys.has(profile.id)) keys.set(match.id, keys.get(profile.id)!);
+    } else profiles.push(profile);
+  }
+  return { profiles, roles: Object.fromEntries(Object.entries(settings.roles).map(([role, id]) => [role, aliases.get(id) || id])) as Record<CloudRole, string> };
+}
+
 export function loadCloudSettings(): CloudSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return validateCloudSettings(JSON.parse(raw));
+    if (raw) return compactCloudSettings(validateCloudSettings(JSON.parse(raw)));
   } catch { /* A damaged client setting must not prevent the local model UI from opening. */ }
   return { profiles: [], roles: { chat: 'local', plan: 'local', agent: 'local' } };
 }
 
 export function saveCloudSettings(settings: CloudSettings): void {
-  const clean = validateCloudSettings(settings);
+  const clean = compactCloudSettings(validateCloudSettings(settings));
   localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
   const ids = new Set(clean.profiles.map(profile => profile.id));
   for (const id of keys.keys()) if (!ids.has(id)) keys.delete(id);
@@ -136,6 +156,7 @@ export function captureCloudConfig(role: CloudRole): CloudSnapshot | null {
 export async function requestCloudCompletion(
   snapshot: CloudSnapshot, messages: ChatMessage[], signal: AbortSignal,
   tools: Record<string, unknown>[] = [], onStats?: (stats: AgentStats) => void, allowIncomplete = false,
+  onDelta?: (content: string, reasoning: string) => void,
 ): Promise<{ message: ChatMessage; finishReason: string }> {
   if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
   const profile = validateCloudSettings({ profiles: [snapshot.profile], roles: { chat: snapshot.profile.id, plan: 'local', agent: 'local' } }).profiles[0];
@@ -145,14 +166,29 @@ export async function requestCloudCompletion(
   if (estimatedInput + profile.maxOutputTokens + Math.max(256, Math.ceil(profile.contextTokens * 0.05)) > profile.contextTokens) {
     throw new Error(`${profile.name}: 입력과 출력 예산이 설정한 컨텍스트를 초과합니다. Cloud AI setting에서 컨텍스트를 늘리거나 출력 한도·입력 자료를 줄이세요. 대화 내용은 자동으로 생략하지 않았습니다.`);
   }
-  const body: Record<string, unknown> = { model: profile.model, messages, stream: false, temperature: profile.temperature,
+  const body: Record<string, unknown> = { model: profile.model, messages, stream: Boolean(onDelta), ...(onDelta ? { stream_options: { include_usage: true } } : {}), temperature: profile.temperature,
     ...(profile.provider === 'openai' ? { max_completion_tokens: profile.maxOutputTokens } : { max_tokens: profile.maxOutputTokens }),
     ...(tools.length ? { tools, tool_choice: 'auto' } : {}),
     ...(profile.provider === 'exaone' ? { reasoning_effort: 'low', chat_template_kwargs: { preserve_thinking: false } } : {}),
   };
   const url = `${profile.baseUrl}/chat/completions`;
   const started = performance.now();
-  const data = await requestCloudJson(snapshot, url, body, signal);
+  let data: Record<string, any>;
+  let receivedDelta = false;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      data = await requestCloudJson(snapshot, url, body, signal, undefined, onDelta ? (content, reasoning) => { receivedDelta = true; onDelta(content, reasoning); } : undefined);
+      break;
+    } catch (error) {
+      if (signal.aborted || receivedDelta || attempt >= 2 || !/HTTP\s+(?:502|503|504)\b/.test(String(error))) throw error;
+      await new Promise<void>((resolve, reject) => {
+        const cancel = () => { clearTimeout(timer); reject(new DOMException('작업을 중지했습니다.', 'AbortError')); };
+        const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, (attempt + 1) * 1000);
+        signal.addEventListener('abort', cancel, { once: true });
+        if (signal.aborted) cancel();
+      });
+    }
+  }
   const choice = data.choices?.[0];
   if (!choice?.message || choice.message.role !== 'assistant') throw new Error(`${profile.name}: 올바른 assistant 응답을 받지 못했습니다.`);
   if (!['stop', 'tool_calls'].includes(choice.finish_reason) && !(allowIncomplete && !choice.message.tool_calls?.length && choice.finish_reason === 'length')) throw new Error(`${profile.name}: 응답이 완료되지 않았습니다 (${choice.finish_reason || 'unknown'}). 출력 한도를 늘리거나 입력을 줄이세요.`);
@@ -163,18 +199,45 @@ export async function requestCloudCompletion(
   return { message: choice.message, finishReason: choice.finish_reason };
 }
 
-async function requestCloudJson(snapshot: CloudSnapshot, url: string, body: Record<string, unknown> | null, signal: AbortSignal, after?: string): Promise<Record<string, any>> {
+async function requestCloudJson(snapshot: CloudSnapshot, url: string, body: Record<string, unknown> | null, signal: AbortSignal, after?: string, onDelta?: (content: string, reasoning: string) => void): Promise<Record<string, any>> {
   if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
   let data: Record<string, any>;
+  const message: Record<string, any> = { role: 'assistant', content: '', reasoning_content: '' };
+  let finishReason: string | null = null;
+  let usage: unknown;
+  const toolCalls: Record<number, any> = {};
+  const consume = (chunk: Record<string, any>) => {
+    if (signal.aborted) return;
+    if (chunk.error) throw new Error(String(chunk.error.message || 'AI 스트림 오류').split(snapshot.apiKey || '\u0000').join('[redacted]'));
+    if (chunk.usage) usage = chunk.usage;
+    const choice = chunk.choices?.find((item: any) => item.index === 0) || chunk.choices?.[0];
+    if (!choice) return;
+    if (choice.finish_reason) finishReason = choice.finish_reason;
+    const delta = choice.delta || {};
+    message.content += typeof delta.content === 'string' ? delta.content : '';
+    message.reasoning_content += typeof delta.reasoning_content === 'string' ? delta.reasoning_content : '';
+    for (const part of delta.tool_calls || []) {
+      const tool = toolCalls[part.index] ||= { id: '', type: 'function', function: { name: '', arguments: '' } };
+      if (part.id) tool.id = part.id;
+      if (part.function?.name) tool.function.name += part.function.name;
+      if (part.function?.arguments) tool.function.arguments += part.function.arguments;
+      if (part.extra_content) tool.extra_content = part.extra_content;
+    }
+    onDelta?.(message.content, message.reasoning_content);
+  };
   const isDesktop = typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
   if (isDesktop) {
-    const { invoke } = await import('@tauri-apps/api/core');
+    const { invoke, Channel } = await import('@tauri-apps/api/core');
+    const channel = onDelta ? new Channel<Record<string, any>>() : undefined;
+    let streamError: unknown;
+    if (channel) channel.onmessage = chunk => { try { consume(chunk); } catch (error) { streamError = error; } };
     const id = crypto.randomUUID();
     const cancel = () => { void invoke('cancel_cloud_ai_request', { id }).catch(() => {}); };
     signal.addEventListener('abort', cancel, { once: true });
     try {
       if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
-      data = await invoke<Record<string, any>>('cloud_ai_request', { request: { id, url, apiKey: snapshot.apiKey, body, after, timeoutSeconds: snapshot.profile.timeoutSeconds } });
+      data = await invoke<Record<string, any>>('cloud_ai_request', { request: { id, url, apiKey: snapshot.apiKey, body, after, timeoutSeconds: snapshot.profile.timeoutSeconds }, ...(channel ? { onChunk: channel } : {}) });
+      if (streamError) throw streamError;
     } finally { signal.removeEventListener('abort', cancel); }
   } else {
     const controller = new AbortController();
@@ -184,11 +247,44 @@ async function requestCloudJson(snapshot: CloudSnapshot, url: string, body: Reco
     try {
       if (signal.aborted) controller.abort();
       const response = await fetch(after ? `${url}?after=${encodeURIComponent(after)}` : url, { method: body === null ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', ...(snapshot.apiKey ? { Authorization: `Bearer ${snapshot.apiKey}` } : {}) }, body: body === null ? undefined : JSON.stringify(body), signal: controller.signal, redirect: 'error' });
-      data = await response.json();
-      if (!response.ok) throw new Error(`${snapshot.profile.name}: HTTP ${response.status}${data?.error?.message ? ` · ${String(data.error.message).split(snapshot.apiKey || '\u0000').join('[redacted]')}` : ''}`);
+      if (onDelta && response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
+        if (!response.body) throw new Error('AI 응답 스트림을 열지 못했습니다.');
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = '';
+        const line = (value: string) => {
+          if (!value.startsWith('data:')) return;
+          const payload = value.slice(5).trim();
+          if (payload && payload !== '[DONE]') consume(JSON.parse(payload));
+        };
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            pending += decoder.decode(value, { stream: !done });
+            let end: number;
+            while ((end = pending.indexOf('\n')) >= 0) { line(pending.slice(0, end).replace(/\r$/, '')); pending = pending.slice(end + 1); }
+            if (pending.length > 16_000_000) throw new Error('AI 응답 크기 한도를 초과했습니다.');
+            if (done) { if (pending) line(pending); break; }
+          }
+        } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+        data = {};
+      } else data = await response.json();
+      if (!response.ok) {
+        const error = Array.isArray(data) ? data[0]?.error : data?.error;
+        const detail = error?.message ? String(error.message).split(snapshot.apiKey || '\u0000').join('[redacted]') : '';
+        const hint = response.status === 503 ? '공급자 모델이 일시적으로 혼잡합니다. 잠시 후 다시 시도하거나 다른 모델을 선택하세요.' : '';
+        throw new Error(`${snapshot.profile.name}: HTTP ${response.status} · ${[hint, detail].filter(Boolean).join(' ')}`);
+      }
+    } catch (error) {
+      if (!signal.aborted && controller.signal.aborted) throw new Error(`${snapshot.profile.name}: AI 응답 대기 시간이 초과되었습니다. 다시 시도하거나 대기 한도를 조절하세요.`);
+      throw error;
     } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
   }
   if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+  if (onDelta && !data.choices) {
+    if (Object.keys(toolCalls).length) message.tool_calls = Object.values(toolCalls);
+    return { choices: [{ message, finish_reason: finishReason }], usage };
+  }
   return data;
 }
 

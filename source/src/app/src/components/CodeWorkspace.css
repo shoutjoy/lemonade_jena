@@ -51,7 +51,7 @@
 .code-workspace__toolbar .btn { padding: 5px 8px; font-size: 12px; }
 .code-workspace__toolbar [aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
 .code-workspace__code-area { display: flex; flex: 1; min-height: 0; overflow: hidden; }
-.code-workspace__numbers, .code-workspace__source, .code-workspace__textarea { box-sizing: border-box; margin: 0; padding: 14px 12px; font: 13px/1.65 Consolas, 'Courier New', monospace; tab-size: 2; white-space: pre; }
+.code-workspace__numbers, .code-workspace__source, .code-workspace__textarea { box-sizing: border-box; margin: 0; padding: 14px 12px; font: var(--document-font-size, 13px)/1.65 Consolas, 'Courier New', monospace; tab-size: 2; white-space: pre; }
 .code-workspace__numbers { min-width: 55px; text-align: right; color: var(--text-tertiary); background: var(--surface-1); user-select: none; overflow: hidden; flex-shrink: 0; }
 .code-workspace__source, .code-workspace__textarea { flex: 1; width: 100%; min-width: 0; overflow: auto; background: var(--surface-base); color: var(--text-primary); border: 0; border-radius: 0; resize: none; outline-offset: -2px; }
 .code-workspace .code-workspace__source code.hljs { display: block; padding: 0; margin: 0; overflow: visible; background: transparent; font: inherit; }

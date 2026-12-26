@@ -33,6 +33,7 @@ struct RememberedProject {
 pub(crate) struct ProjectFile {
     name: String,
     content: String,
+    bytes: Option<Vec<u8>>,
     expected_content: Option<String>,
 }
 
@@ -147,7 +148,7 @@ fn register(state: &Projects, path: PathBuf) -> Result<Project, String> {
     })
 }
 
-fn root(state: &Projects, id: &str) -> Result<PathBuf, String> {
+pub(crate) fn root(state: &Projects, id: &str) -> Result<PathBuf, String> {
     state
         .0
         .lock()
@@ -434,6 +435,7 @@ fn write_files(root: &Path, files: &[ProjectFile]) -> Result<(), String> {
     if files.is_empty()
         || files.len() > 100
         || files.iter().map(|f| f.content.len()).sum::<usize>() > 5 * 1024 * 1024
+        || files.iter().map(|f| f.bytes.as_ref().map_or(f.content.len(), Vec::len)).sum::<usize>() > 5 * 1024 * 1024
     {
         return Err("파일은 1~100개, 전체 5MB까지 지원합니다.".into());
     }
@@ -442,6 +444,17 @@ fn write_files(root: &Path, files: &[ProjectFile]) -> Result<(), String> {
     for file in files {
         if !names.insert(file.name.to_lowercase()) {
             return Err("파일 이름이 중복됩니다.".into());
+        }
+        let extension = Path::new(&file.name).extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        let document = ["docx", "hwp", "hwpx"].contains(&extension.as_str());
+        if document {
+            let bytes = file.bytes.as_ref().ok_or("문서 변환 결과가 필요합니다. 텍스트를 문서 확장자로 저장할 수 없습니다.")?;
+            let signature: &[u8] = if extension == "hwp" { b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" } else { b"PK\x03\x04" };
+            if !bytes.starts_with(signature) || file.expected_content.is_some() {
+                return Err("문서 형식이 올바르지 않거나 기존 문서를 덮어쓰려 했습니다. 새 파일 이름으로 저장하세요.".into());
+            }
+        } else if file.bytes.is_some() || ["doc", "pdf", "xlsx", "pptx", "zip", "png", "jpg", "jpeg", "gif", "exe"].contains(&extension.as_str()) {
+            return Err("이 형식은 UTF-8 텍스트로 저장할 수 없습니다. 전용 변환 도구를 사용하세요.".into());
         }
         let path = checked_path(root, &file.name)?;
         if path.exists() {
@@ -472,7 +485,7 @@ fn write_files(root: &Path, files: &[ProjectFile]) -> Result<(), String> {
             .open(&temp)
             .map_err(error)?;
         let result = (|| {
-            output.write_all(file.content.as_bytes()).map_err(error)?;
+            output.write_all(file.bytes.as_deref().unwrap_or_else(|| file.content.as_bytes())).map_err(error)?;
             output.sync_all().map_err(error)?;
             drop(output);
             checked_path(root, &file.name)?;
@@ -488,7 +501,7 @@ fn write_files(root: &Path, files: &[ProjectFile]) -> Result<(), String> {
                     .open(&path)
                     .map_err(error)?;
                 if let Err(e) = destination
-                    .write_all(file.content.as_bytes())
+                    .write_all(file.bytes.as_deref().unwrap_or_else(|| file.content.as_bytes()))
                     .and_then(|_| destination.sync_all())
                 {
                     drop(destination);
@@ -817,6 +830,7 @@ mod tests {
         let make = |text: &str, expected: Option<&str>| ProjectFile {
             name: "src/hello.txt".into(),
             content: text.into(),
+            bytes: None,
             expected_content: expected.map(str::to_owned),
         };
         write_files(&dir, &[make("안녕", None)]).unwrap();
@@ -824,6 +838,14 @@ mod tests {
         assert!(write_files(&dir, &[make("wrong", Some("stale"))]).is_err());
         write_files(&dir, &[make("수정됨", Some("안녕"))]).unwrap();
         assert_eq!(read_text(&dir.join("src/hello.txt")).unwrap(), "수정됨");
+        let mut document = ProjectFile { name: "report.docx".into(), content: "한글 본문".into(), bytes: None, expected_content: None };
+        assert!(write_files(&dir, &[document]).is_err());
+        document = ProjectFile { name: "report.docx".into(), content: "한글 본문".into(), bytes: Some(b"PK\x03\x04test-document".to_vec()), expected_content: None };
+        let original = document.bytes.clone().unwrap();
+        write_files(&dir, &[document]).unwrap();
+        assert_eq!(fs::read(dir.join("report.docx")).unwrap(), original);
+        assert!(write_files(&dir, &[ProjectFile { name: "fake.hwp".into(), content: "plain text".into(), bytes: Some(b"plain text".to_vec()), expected_content: None }]).is_err());
+        fs::remove_file(dir.join("report.docx")).unwrap();
         let mut result = FileList {
             files: vec![],
             directories: vec![],

@@ -7,6 +7,8 @@ pub mod commands;
 mod research;
 mod cloud_ai;
 mod project;
+mod document;
+mod terminal;
 mod mcp_client;
 pub mod events;
 pub mod settings;
@@ -93,6 +95,7 @@ pub fn run() {
 
     builder
         .manage(project::Projects::default())
+        .manage(terminal::Terminals::default())
         .manage(cloud_ai::CloudRequests::default())
         .manage(mcp_client::McpHost::default())
         .plugin(tauri_plugin_opener::init())
@@ -152,6 +155,9 @@ pub fn run() {
                 let window_clone = window.clone();
                 let last_maximized = std::sync::atomic::AtomicBool::new(false);
                 window.on_window_event(move |event| {
+                    if matches!(event, WindowEvent::Destroyed) {
+                        emitter.state::<terminal::Terminals>().close_all();
+                    }
                     if matches!(event, WindowEvent::Resized(_)) {
                         if let Ok(maximized) = window_clone.is_maximized() {
                             let prev = last_maximized.swap(
@@ -186,6 +192,7 @@ pub fn run() {
             commands::renderer_ready,
             commands::save_markdown,
             commands::save_download,
+            document::convert_hancom_document,
             project::select_project,
             project::create_project_folder,
             project::create_project_directory,
@@ -197,6 +204,10 @@ pub fn run() {
             project::write_project_files,
             project::run_project_command,
             project::cancel_project_command,
+            terminal::open_terminal,
+            terminal::write_terminal,
+            terminal::resize_terminal,
+            terminal::close_terminal,
             mcp_client::mcp_client_action,
             research::search_research,
             cloud_ai::cloud_ai_request,

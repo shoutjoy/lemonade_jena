@@ -80,8 +80,25 @@ fn validate_url(raw: &str) -> Result<url::Url, String> {
     Ok(url)
 }
 
+fn forward_stream_line(line: &[u8], channel: &tauri::ipc::Channel<Value>, api_key: &str) -> Result<(), String> {
+    let text = std::str::from_utf8(line).map_err(|_| "AI 스트림 인코딩 오류")?;
+    if let Some(payload) = text.trim().strip_prefix("data:") {
+        let payload = payload.trim();
+        if !payload.is_empty() && payload != "[DONE]" {
+            let data: Value = serde_json::from_str(payload).map_err(|_| "AI 스트림 JSON 오류")?;
+            if let Some(error) = data.get("error") {
+                let message = error["message"].as_str().unwrap_or("AI 스트림 오류");
+                return Err(if api_key.is_empty() { message.to_string() } else { message.replace(api_key, "[redacted]") });
+            }
+            channel.send(data).map_err(|_| "AI 응답 표시 연결이 종료되었습니다.")?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
-pub(crate) async fn cloud_ai_request(request: CloudRequest, state: tauri::State<'_, CloudRequests>) -> Result<Value, String> {
+pub(crate) async fn cloud_ai_request(request: CloudRequest, state: tauri::State<'_, CloudRequests>, on_chunk: Option<tauri::ipc::JavaScriptChannelId>, webview: tauri::Webview) -> Result<Value, String> {
+    let on_chunk = on_chunk.map(|id| id.channel_on::<_, Value>(webview));
     let url = validate_url(&request.url)?;
     let listing = url.path().ends_with("/models");
     if request.id.is_empty() || request.id.len() > 128
@@ -106,13 +123,35 @@ pub(crate) async fn cloud_ai_request(request: CloudRequest, state: tauri::State<
         if !request.api_key.is_empty() { builder = builder.bearer_auth(&request.api_key); }
         let mut response = builder.send().await
             .map_err(|_| "AI API 연결 실패 또는 시간 초과. 주소와 네트워크를 확인하세요.".to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("AI API HTTP {}. 키·모델·할당량을 확인하세요.", response.status().as_u16()));
-        }
+        let status = response.status();
+        let streaming = status.is_success() && on_chunk.is_some()
+            && response.headers().get("content-type").and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.contains("text/event-stream"));
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| "AI 응답 수신 실패")? {
             if bytes.len() + chunk.len() > 16_000_000 { return Err("AI 응답 크기 한도를 초과했습니다.".into()); }
             bytes.extend_from_slice(&chunk);
+            if streaming {
+                while let Some(end) = bytes.iter().position(|byte| *byte == b'\n') {
+                    let line: Vec<u8> = bytes.drain(..=end).collect();
+                    forward_stream_line(&line, on_chunk.as_ref().unwrap(), &request.api_key)?;
+                }
+            }
+        }
+        if streaming {
+            if !bytes.is_empty() { forward_stream_line(&bytes, on_chunk.as_ref().unwrap(), &request.api_key)?; }
+            return Ok(serde_json::json!({}));
+        }
+        if !status.is_success() {
+            let detail = serde_json::from_slice::<Value>(&bytes).ok()
+                .and_then(|data| {
+                    let data = if data.is_array() { &data[0] } else { &data };
+                    data["error"]["message"].as_str().map(str::to_owned)
+                })
+                .unwrap_or_else(|| "공급자 연결 상태와 모델 사용 가능 여부를 확인하세요.".into());
+            let detail = if request.api_key.is_empty() { detail } else { detail.replace(&request.api_key, "[redacted]") };
+            let hint = if status.as_u16() == 503 { "공급자 모델이 일시적으로 혼잡합니다. 잠시 후 다시 시도하거나 다른 모델을 선택하세요. " } else { "" };
+            return Err(format!("AI API HTTP {} · {}{}", status.as_u16(), hint, detail.chars().take(2000).collect::<String>()));
         }
         serde_json::from_slice(&bytes).map_err(|_| "AI API가 올바른 JSON 응답을 반환하지 않았습니다.".into())
     };

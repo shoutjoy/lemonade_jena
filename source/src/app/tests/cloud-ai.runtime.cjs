@@ -8,6 +8,7 @@ const storage = new Map();
 const requests = [];
 let response = { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } }], usage: { prompt_tokens: 20, completion_tokens: 2 } };
 let status = 200;
+let transientFailures = 0;
 let fitCount = 0;
 let estimatedInput = 200;
 const exportsObject = {};
@@ -23,6 +24,10 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
   },
   async fetch(url, options) {
     requests.push({ url, options, body: JSON.parse(options.body) });
+    if (transientFailures > 0) {
+      transientFailures--;
+      return { ok: false, status: 503, async json() { return [{ error: { message: 'High demand: memory-key' } }]; } };
+    }
     return { ok: status === 200, status, async json() { return response; } };
   },
 });
@@ -85,10 +90,34 @@ const message = [{ role: 'user', content: 'Hello' }];
   await assert.rejects(cloud.requestCloudCompletion(snapshot, message, signal), /비어/);
   status = 401; response = { error: { message: 'bad memory-key' } };
   await assert.rejects(cloud.requestCloudCompletion(snapshot, message, signal), error => /401/.test(error.message) && !error.message.includes('memory-key'));
+  status = 200;
+  response = { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Recovered' } }] };
+  transientFailures = 2;
+  const beforeRetry = requests.length;
+  assert.equal((await cloud.requestCloudCompletion(snapshot, message, signal)).message.content, 'Recovered');
+  assert.equal(requests.length, beforeRetry + 3);
+  transientFailures = 3;
+  await assert.rejects(cloud.requestCloudCompletion(snapshot, message, signal), error => /혼잡/.test(error.message) && /High demand/.test(error.message) && !error.message.includes('memory-key'));
+  transientFailures = 1;
+  const cancelling = new AbortController();
+  const cancelledRetry = cloud.requestCloudCompletion(snapshot, message, cancelling.signal);
+  setTimeout(() => cancelling.abort(), 20);
+  await assert.rejects(cancelledRetry, { name: 'AbortError' });
   const controller = new AbortController(); controller.abort();
   const count = requests.length;
   await assert.rejects(cloud.requestCloudCompletion(snapshot, message, controller.signal), error => error.name === 'AbortError');
   assert.equal(requests.length, count, 'cancelled request must not reach provider');
+  const duplicates = ['empty1', 'empty2', 'keyed'].map(id => ({ ...exaone, id }));
+  cloud.setCloudApiKey('keyed', 'fixture-exaone-key');
+  cloud.saveCloudSettings({ profiles: duplicates, roles: { chat: 'keyed', plan: 'empty2', agent: 'empty1' } });
+  const merged = cloud.loadCloudSettings();
+  assert.equal(merged.profiles.length, 1);
+  assert.equal(cloud.captureCloudConfig('chat').apiKey, 'fixture-exaone-key');
+  assert.equal(merged.roles.chat, merged.roles.plan);
+  assert.equal(merged.roles.plan, merged.roles.agent);
+  cloud.setCloudApiKey('other-account', 'different-key');
+  cloud.saveCloudSettings({ profiles: [...merged.profiles, { ...exaone, id: 'other-account' }], roles: merged.roles });
+  assert.equal(cloud.loadCloudSettings().profiles.length, 2, 'distinct credentials must be preserved');
   cloud.saveCloudSettings({ profiles: [], roles: { chat: 'local', plan: 'local', agent: 'local' } });
   assert.equal(cloud.getCloudApiKey(snapshot.profile.id), '');
   console.log('cloud AI runtime tests passed');

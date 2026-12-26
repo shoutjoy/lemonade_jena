@@ -12,7 +12,7 @@ export function openCodeWorkspace(request: OpenCodeRequest = {}) {
 export function fileLanguage(name: string): { language: string; label: string } {
   const extension = name.split('.').pop()?.toLowerCase() || '';
   const languages: Record<string, [string, string]> = {
-    py: ['python', 'Python'], js: ['javascript', 'JavaScript'], mjs: ['javascript', 'JavaScript'], cjs: ['javascript', 'JavaScript'],
+    r: ['r', 'R'], rmd: ['markdown', 'R Markdown'], py: ['python', 'Python'], js: ['javascript', 'JavaScript'], mjs: ['javascript', 'JavaScript'], cjs: ['javascript', 'JavaScript'],
     jsx: ['javascript', 'JavaScript JSX'], ts: ['typescript', 'TypeScript'], tsx: ['typescript', 'TypeScript JSX'],
     html: ['xml', 'HTML'], htm: ['xml', 'HTML'], css: ['css', 'CSS'], style: ['css', 'CSS'], scss: ['scss', 'SCSS'],
     txt: ['plaintext', '텍스트'], bat: ['dos', 'Windows Batch'], cmd: ['dos', 'Windows Batch'], ps1: ['powershell', 'PowerShell'],

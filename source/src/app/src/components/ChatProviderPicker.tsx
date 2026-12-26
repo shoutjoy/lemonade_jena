@@ -41,7 +41,7 @@ export default function ChatProviderPicker({ settings, profile, disabled, onProv
         <option value="local">로컬 · Lemonade</option>
         {settings.profiles.map(item => {
           const provider = CLOUD_PROVIDERS.find(candidate => candidate.id === item.provider)?.name || item.provider;
-          return <option key={item.id} value={item.id}>{item.name === provider ? provider : `${provider} · ${item.name}`}</option>;
+          return <option key={item.id} value={item.id}>{item.name === provider ? provider : `${provider} · ${item.name}`}{settings.profiles.filter(candidate => candidate.provider === item.provider).length > 1 ? ` · ${item.model} · ${item.id.slice(0, 6)}` : ''}</option>;
         })}
       </select>
     </label>

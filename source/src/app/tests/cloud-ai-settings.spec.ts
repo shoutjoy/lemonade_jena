@@ -117,6 +117,64 @@ test('cloud chat sends and receives with the local server offline', async ({ pag
   expect(requests[0]).toMatchObject({ model: 'llama-3.3-70b-versatile', max_tokens: 4096 });
 });
 
+test('EXAONE connection add is idempotent and streams a visible answer', async ({ page }) => {
+  await offlineServer(page);
+  await page.route('https://api.exaone.ai/v1/models', route => route.fulfill({ json: { data: [{ id: 'k-exaone_v2.5' }] } }));
+  await page.route('https://api.exaone.ai/v1/chat/completions', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ model: 'k-exaone_v2.5', stream: true, reasoning_effort: 'low' });
+    await route.fulfill({ contentType: 'text/event-stream', body: [
+      { choices: [{ index: 0, delta: { reasoning_content: '질문 확인 중' } }] },
+      { choices: [{ index: 0, delta: { content: 'EXAONE 정상 응답입니다.' } }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
+      { choices: [], usage: { prompt_tokens: 12, completion_tokens: 6 } },
+    ].map(chunk => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join('') + 'data: [DONE]\r\n\r\n' });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cloud AI setting', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Cloud AI setting', exact: true });
+  await dialog.getByLabel('추가할 공급자').selectOption('exaone');
+  await dialog.getByRole('button', { name: '연결 추가', exact: true }).click();
+  await dialog.getByLabel('API key · 로컬 JSON 저장', { exact: true }).fill('fixture-exaone-key');
+  await dialog.getByRole('button', { name: '연결 추가', exact: true }).click();
+  await expect(dialog.getByLabel('API key · 로컬 JSON 저장', { exact: true })).toHaveValue('fixture-exaone-key');
+  await expect(dialog.getByRole('combobox', { name: '편집할 연결', exact: true }).locator('option')).toHaveCount(1);
+  const id = await dialog.getByRole('combobox', { name: '편집할 연결', exact: true }).inputValue();
+  await dialog.getByRole('combobox', { name: 'Chat · 컨텍스트 읽기·분석', exact: true }).selectOption(id);
+  await dialog.getByRole('button', { name: '설정 저장·적용', exact: true }).click();
+  await dialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'AI 공급자', exact: true }).locator('option')).toHaveCount(2);
+  await page.locator('.composer__input').fill('안녕하세요');
+  await page.locator('.composer__send').click();
+  await expect(page.locator('.message--assistant').last()).toContainText('EXAONE 정상 응답입니다.');
+  await expect(page.locator('.composer__input')).toBeEnabled();
+});
+
+test('cloud chat recovers from transient overload and explains persistent overload', async ({ page }) => {
+  await offlineServer(page);
+  let requests = 0;
+  let recover = true;
+  await page.route('https://api.groq.com/openai/v1/models', route => route.fulfill({ json: { data: [] } }));
+  await page.route('https://api.groq.com/openai/v1/chat/completions', async route => {
+    requests++;
+    if (!recover || requests < 3) return route.fulfill({ status: 503, json: [{ error: { message: 'This model is currently experiencing high demand.' } }] });
+    return route.fulfill({ json: { choices: [{ message: { role: 'assistant', content: 'Recovered reply.' }, finish_reason: 'stop' }] } });
+  });
+  await page.goto('/');
+  const dialog = await addGroq(page);
+  await dialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
+  await page.locator('.composer__input').fill('Test transient overload');
+  await page.locator('.composer__send').click();
+  await expect(page.locator('.message--assistant').last()).toContainText('Recovered reply.');
+  expect(requests).toBe(3);
+  recover = false;
+  await page.locator('.composer__input').fill('Test persistent overload');
+  await page.locator('.composer__send').click();
+  await expect(page.locator('.message--assistant').last()).toContainText('일시적으로 혼잡');
+  await expect(page.locator('.message--assistant').last()).toContainText('high demand');
+  expect(requests).toBe(6);
+  await expect(page.locator('.composer__input')).toBeEnabled();
+});
+
 test('chat separates provider and model selection and preserves other roles', async ({ page }, testInfo) => {
   await offlineServer(page);
   await page.addInitScript(() => {

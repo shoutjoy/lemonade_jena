@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js';
+import { copyTextToClipboard } from '../clipboard';
 import FilePathMenu, { projectLocation, type FilePathTarget } from './FilePathMenu';
 import ProjectFileTree from './ProjectFileTree';
 import EditorSearch from './EditorSearch';
@@ -68,11 +69,14 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'code' | 'edit' | 'preview'>('code');
+  const [documentZoom, setDocumentZoom] = useState(100);
   const [search, setSearch] = useState<{ replace: boolean; seed: string; request: number } | null>(null);
   const [newName, setNewName] = useState('');
   const [preview, setPreview] = useState('');
   const [previewWarnings, setPreviewWarnings] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const explorerRef = useRef<HTMLElement>(null);
+  const editorMainRef = useRef<HTMLDivElement>(null);
   const numbersRef = useRef<HTMLPreElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const pendingSelection = useRef<(EditorEdit & { tabId: number; direction: 'forward' | 'backward' | 'none' }) | null>(null);
@@ -264,6 +268,33 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   }, []);
   useEffect(() => { if (tab?.project && canWriteProject) setActiveProjectFile(tab.project.id, tab.name); else setActiveProjectFile(null); }, [tab?.id, project]);
 
+  const copyContent = async (selectionOnly = false) => {
+    if (!tab) return;
+    rememberPosition();
+    const saved = positions.current.get(tab.id);
+    const content = selectionOnly
+      ? saved?.content === tab.content ? tab.content.slice(saved.start, saved.end) : ''
+      : tab.content;
+    if (!content) { setStatus(selectionOnly ? '복사할 내용을 먼저 선택해 주세요.' : '빈 파일입니다. 복사할 내용이 없습니다.'); return; }
+    try {
+      await copyTextToClipboard(content);
+      setStatus(selectionOnly ? '선택한 내용을 복사했습니다.' : '파일 전체 내용을 복사했습니다.');
+    } catch (error) { setStatus(`내용 복사 실패: ${String(error)}`); }
+  };
+  const copyExplorer = async () => {
+    const entries = Array.from(explorerRef.current?.querySelectorAll<HTMLElement>('nav [data-copy-path]') || []).filter(element => {
+      for (let parent = element.parentElement; parent && parent !== explorerRef.current; parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement && !parent.open && !parent.querySelector(':scope > summary')?.contains(element)) return false;
+      }
+      return true;
+    });
+    const content = entries.map(element => element.dataset.copyPath).join('\n');
+    if (!content) { setStatus('복사할 Explorer 목록이 없습니다.'); return; }
+    try {
+      await copyTextToClipboard(content);
+      setStatus(`Explorer에 표시된 ${entries.length}개 파일·폴더 경로를 복사했습니다.`);
+    } catch (error) { setStatus(`Explorer 목록 복사 실패: ${String(error)}`); }
+  };
   const run = async (action: () => Promise<void>) => {
     setBusy(true); setStatus('');
     try { await action(); } catch (error) { setStatus(String(error)); } finally { setBusy(false); }
@@ -346,6 +377,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   }, [visible, assistantTarget, locked, tab, mode]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement)?.closest('.agent-terminal')) return;
       if (!open || !visible || event.altKey || !(event.ctrlKey || event.metaKey) || !(event.code === 'KeyL' || event.key.toLowerCase() === 'l')) return;
       event.preventDefault(); event.stopImmediatePropagation();
       if (!locked && streamingTab === null) void run(importSelection);
@@ -484,7 +516,18 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
       highlightRef.current.scrollLeft = editor.scrollLeft;
     }
   };
-  useEffect(() => { if (mode === 'edit') syncEditorScroll(); }, [mode, tab?.id, tab?.content]);
+  useLayoutEffect(() => { if (mode === 'edit') syncEditorScroll(); }, [mode, tab?.id, tab?.content, documentZoom]);
+  useEffect(() => {
+    const element = editorMainRef.current;
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || !event.deltaY || !(event.target instanceof Element) || !event.target.closest('.code-workspace__code-area')) return;
+      event.preventDefault(); event.stopPropagation();
+      setDocumentZoom(current => Math.max(50, Math.min(300, current + (event.deltaY < 0 ? 10 : -10))));
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, []);
 
   useEffect(() => { setPathTarget(null); }, [open, visible, project]);
   return <section onContextMenu={event => {
@@ -513,8 +556,9 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
       {editorOpen && <label>너비<input type="range" aria-label="작업실 너비" min="40" max="75" value={width} onChange={event => setWidth(Number(event.target.value))} /></label>}
     </div>
     <div className="code-workspace__layout">
-      <aside hidden={!explorerOpen}>
+      <aside ref={explorerRef} hidden={!explorerOpen}>
         <div className="code-workspace__section-title">탐색기</div>
+        <button type="button" className="btn btn--ghost" title="현재 펼쳐진 Explorer의 파일·폴더 경로를 표시 순서대로 복사합니다. 접힌 폴더 내부와 아직 불러오지 않은 항목은 제외합니다." onClick={() => void copyExplorer()}>Explorer 목록 복사</button>
         {native && <div className="code-workspace__project-actions">
           <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { const chosen = await selectProject(); if (chosen) { setProject(chosen); setStatus('로컬 프로젝트 폴더를 연결했습니다. 파일을 선택해 바로 수정하세요.'); } })}>프로젝트 폴더 열기</button>
           {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(disconnectProject)}>프로젝트 연결 해제</button>}
@@ -548,7 +592,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
           try { const file = validateFiles([{ name: newName.trim(), content: '' }])[0]; addTab(file, project ? 'project' : 'generated', project || undefined, true); setMode('edit'); setNewName(''); } catch (error) { setStatus(String(error)); }
         }}>새 파일</button></div>
       </aside>
-      <div className="code-workspace__editor-main" hidden={!editorOpen}>
+      <div ref={editorMainRef} className="code-workspace__editor-main" hidden={!editorOpen} style={{ '--document-font-size': `${13 * documentZoom / 100}px` } as React.CSSProperties}>
         <div className="code-workspace__tabs" role="tablist" aria-label="열린 파일">
           {tabs.map(file => <div key={file.id} className={file.id === activeId ? 'is-active' : ''}><button data-copy-path={file.project ? projectLocation(file.project.path, file.name) : file.name} data-relative-path={file.project ? undefined : "true"} role="tab" aria-selected={file.id === activeId} type="button" title={file.name} onClick={() => { setActiveId(file.id); setMode('code'); setStatus(''); }}>{file.name.split('/').pop()}{dirty(file) ? ' *' : ''}</button><button type="button" aria-label={`${file.name} 탭 닫기`} onClick={() => closeTab(file)}>×</button></div>)}
         </div>
@@ -557,6 +601,11 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             <span data-copy-path={tab.project ? projectLocation(tab.project.path, tab.name) : tab.name} data-relative-path={tab.project ? undefined : "true"} tabIndex={0} title={tab.name}>{tab.name}</span>
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'code'} onClick={() => setMode('code')}>코드 보기</button>
             <button type="button" className="btn btn--ghost" aria-pressed={mode === 'edit'} disabled={locked} onClick={() => setMode('edit')}>편집</button>
+            <button type="button" className="btn btn--ghost" title="저장하지 않은 변경을 포함해 현재 파일 전체를 복사합니다." onClick={() => void copyContent()}>전체 복사</button>
+            <button type="button" className="btn btn--ghost" disabled={mode === 'preview'} title="코드 보기 또는 편집창에서 선택한 내용을 복사합니다." onMouseDown={event => event.preventDefault()} onClick={() => void copyContent(true)}>선택 복사</button>
+            <button type="button" className="btn btn--ghost" aria-label="문서 축소" disabled={mode === 'preview' || documentZoom <= 50} onClick={() => setDocumentZoom(current => Math.max(50, current - 10))}>−</button>
+            <button type="button" className="btn btn--ghost" aria-label={`문서 배율 ${documentZoom}%, 클릭하여 100%로 초기화`} title="Ctrl+마우스 휠로 코드 보기·편집 글자 확대/축소 (50~300%). 클릭하면 100%로 초기화합니다." disabled={mode === 'preview'} onClick={() => setDocumentZoom(100)}>{documentZoom}%</button>
+            <button type="button" className="btn btn--ghost" aria-label="문서 확대" disabled={mode === 'preview' || documentZoom >= 300} onClick={() => setDocumentZoom(current => Math.min(300, current + 10))}>+</button>
             <button type="button" className="btn btn--ghost" disabled={locked || !history?.cursor} onClick={() => undo()}>실행 취소 (Ctrl+Z)</button>
             <button type="button" className="btn btn--ghost" disabled={locked || !history || history.cursor >= history.edits.length} onClick={() => undo(true)}>다시 실행 (Ctrl+Y)</button>
             <button type="button" className="btn btn--ghost" disabled={locked || !history || history.baseline === tab.content} onClick={() => {

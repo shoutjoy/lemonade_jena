@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { validateFiles, type GeneratedFile } from './generatedFiles';
+import { validateFiles, isDocumentFile, serializeGeneratedFile, type GeneratedFile } from './generatedFiles';
 
 export interface Project { id: string; path: string }
 export interface ProjectEdit extends GeneratedFile { expectedContent?: string | null }
@@ -61,7 +61,8 @@ export async function createProjectDirectory(project: Project, name: string) {
 export const readProjectFile = (project: Project, name: string) => command<string>('read_project_file', { id: project.id, name: validateFiles([{ name, content: '' }])[0].name });
 
 export async function writeProjectFiles(project: Project, input: ProjectEdit[]) {
-  const files = validateFiles(input).map((file, index) => ({ ...file, expectedContent: input[index].expectedContent ?? null }));
+  const files = await Promise.all(validateFiles(input).map(async (file, index) => ({ ...file, expectedContent: input[index].expectedContent ?? null, ...(isDocumentFile(file.name) ? { bytes: Array.from(await serializeGeneratedFile(file)) } : {}) })));
+  if (files.some(file => isDocumentFile(file.name) && file.expectedContent !== null)) throw new Error('바이너리 문서는 새 파일 이름으로 저장하세요. 기존 문서 덮어쓰기는 지원하지 않습니다.');
   if (files.some(file => file.expectedContent !== null && typeof file.expectedContent !== 'string')) throw new Error('기존 파일 내용이 올바르지 않습니다.');
   await command<void>('write_project_files', { id: project.id, files });
   window.dispatchEvent(new Event(PROJECT_FILES_CHANGED));
@@ -77,6 +78,7 @@ export async function saveFilesToProject(files: GeneratedFile[]): Promise<string
   for (const file of validated) {
     // A missing entry in a truncated listing still cannot overwrite an existing file: the host requires its original content.
     const existing = listing.files.find(name => name.toLowerCase() === file.name.toLowerCase());
+    if (existing && isDocumentFile(file.name)) throw new Error(`${file.name}: 문서는 새 파일 이름으로 저장하세요.`);
     edits.push(existing ? { ...file, name: existing, expectedContent: await readProjectFile(project, existing) } : file);
   }
   const overwritten = edits.filter(file => file.expectedContent != null).map(file => file.name);

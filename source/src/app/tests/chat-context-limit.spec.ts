@@ -308,3 +308,30 @@ test('an unfinished tool call alone is a hard error', async ({ page }) => {
   expect(history.map(message => message.role)).not.toContain('assistant');
   expect(history.map(message => message.role)).not.toContain('tool');
 });
+
+
+test('response statistics below the input distinguish reasoning from answer tokens', async ({ page }) => {
+  await mockVisionModel(page);
+  await page.route(/\/api\/v1\/chat\/completions$/, route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: event({ reasoning_content: 'Thinking carefully.' })
+      + event({ content: 'Here is the answer.' }, 'stop')
+      + `data: ${JSON.stringify({ choices: [], usage: {
+        prompt_tokens: 100, completion_tokens: 30,
+        completion_tokens_details: { reasoning_tokens: 10 }, decoding_speed_tps: 12.5,
+      } })}\n\n` + 'data: [DONE]\n\n',
+  }));
+  await sendImage(page);
+  const stats = page.getByRole('group', { name: '응답 통계', exact: true });
+  await expect(stats).toContainText('컨텍스트 130');
+  await expect(stats).toContainText('추론 10 tok');
+  await expect(stats).toContainText('답변 20 tok');
+  await expect(stats).toContainText('속도 12.5 tok/s');
+  const input = await page.locator('.composer__bar').boundingBox();
+  const panel = await stats.boundingBox();
+  expect(panel!.y).toBeGreaterThan(input!.y + input!.height);
+  await page.screenshot({ path: 'test-results/response-stats.png' });
+  await reloadConnected(page);
+  await expect(stats).toContainText('추론 10 tok');
+  await expect(stats).toContainText('답변 20 tok');
+});

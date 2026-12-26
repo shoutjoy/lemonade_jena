@@ -108,8 +108,21 @@ async function nativeProject(page: Page, initialFiles: Record<string, string> = 
     const files: Record<string, string> = { ...initialFiles };
     host.__agentExecutedCommands = [];
     host.__agentWrittenFiles = files;
+    host.__terminalCalls = [];
+    const callbacks = new Map<number, (value: any) => void>();
+    let callbackId = 0;
     host.__TAURI_INTERNALS__ = {
+      transformCallback: (callback: (value: any) => void) => { callbacks.set(++callbackId, callback); return callbackId; },
+      unregisterCallback: (id: number) => callbacks.delete(id),
       invoke: async (command: string, args: Record<string, any> = {}) => {
+        if (command.endsWith('_terminal')) {
+          host.__terminalCalls.push({ command, ...args });
+          if (command === 'open_terminal') {
+            callbacks.get(args.output.id)?.({ index: 0, message: { kind: 'data', bytes: [...new TextEncoder().encode('PS ready> ')] } });
+            return args.projectId ? 'C:\\Agent Test Project' : 'C:\\Users\\Test';
+          }
+          return;
+        }
         if (command === 'load_cloud_ai_settings') return { path: 'C:\\Test\\cloud-ai.json', data: null };
         if (command === 'save_cloud_ai_settings') return;
         if (command === 'restore_project' || command === 'select_project') return { id: 'test-project', path: 'C:\\Agent Test Project' };
@@ -146,6 +159,68 @@ async function nativeProject(page: Page, initialFiles: Record<string, string> = 
     localStorage.setItem('lemonade_theme', 'light');
   }, initialFiles);
 }
+
+test('Agent terminal toggles without losing its session and opens project or home shells', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  await page.goto('/#/agent');
+  await expect(page.locator('.code-workspace__root > summary')).toContainText('Agent Test Project');
+  const panel = page.getByRole('region', { name: 'Agent 터미널', exact: true });
+  await page.keyboard.press('Control+Backquote');
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText('PS ready>');
+  await expect.poll(() => page.evaluate(() => (window as any).__terminalCalls.filter((call: any) => call.command === 'open_terminal'))).toMatchObject([{ projectId: 'test-project' }]);
+  const input = panel.locator('.xterm-helper-textarea').first();
+  await input.focus();
+  await page.keyboard.type('pwd');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Control+l');
+  await expect.poll(() => page.evaluate(() => (window as any).__terminalCalls.filter((call: any) => call.command === 'write_terminal').map((call: any) => call.data).join(''))).toBe('pwd\r\x03\x0c');
+  await page.keyboard.press('Control+Backquote');
+  await expect(panel).toBeHidden();
+  await page.keyboard.press('Control+Backquote');
+  await expect(panel).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__terminalCalls.filter((call: any) => call.command === 'open_terminal').length)).toBe(1);
+  await page.getByRole('button', { name: '새 터미널', exact: true }).click();
+  await expect(panel).toContainText('C:\\Users\\Test');
+  await expect.poll(() => page.evaluate(() => (window as any).__terminalCalls.filter((call: any) => call.command === 'open_terminal').map((call: any) => call.projectId))).toEqual(['test-project', null]);
+  await page.getByRole('button', { name: '프로젝트 폴더 터미널', exact: true }).click();
+  await expect(panel.getByRole('tab')).toHaveCount(3);
+  await panel.getByRole('button', { name: '터미널 종료', exact: true }).click();
+  await expect(panel.getByRole('tab')).toHaveCount(2);
+  await expect.poll(() => page.evaluate(() => (window as any).__terminalCalls.filter((call: any) => call.command === 'close_terminal').length)).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 600, height: 900 });
+  const shell = (await panel.boundingBox())!;
+  const composer = (await page.getByRole('region', { name: 'Agent 작업', exact: true }).boundingBox())!;
+  expect(shell.y + shell.height).toBeLessThanOrEqual(composer.y + 2);
+  expect((await panel.locator('.agent-terminal__session:not([hidden]) .agent-terminal__screen').boundingBox())!.height).toBeGreaterThan(40);
+});
+
+test('Agent terminal starts at home without a project and reports launch failures', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  await page.addInitScript(() => {
+    const host = window as any;
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command: string, args: any) => {
+      if (command === 'restore_project') return null;
+      if (command === 'open_terminal' && host.__terminalFail) throw new Error('셸 시작 실패');
+      return invoke(command, args);
+    };
+  });
+  await page.goto('/#/agent');
+  await expect(page.getByRole('button', { name: '프로젝트 폴더 터미널', exact: true })).toBeDisabled();
+  await page.keyboard.press('Control+Backquote');
+  const panel = page.getByRole('region', { name: 'Agent 터미널', exact: true });
+  await expect(panel).toContainText('C:\\Users\\Test');
+  await expect.poll(() => page.evaluate(() => (window as any).__terminalCalls.find((call: any) => call.command === 'open_terminal')?.projectId)).toBeNull();
+  await page.evaluate(() => { (window as any).__terminalFail = true; });
+  await page.getByRole('button', { name: '새 터미널', exact: true }).click();
+  await expect(panel.getByRole('status')).toContainText('셸 시작 실패');
+  await panel.getByRole('button', { name: '터미널 종료', exact: true }).click();
+  await expect(panel).toContainText('PS ready>');
+});
 
 test('editor moves lines and selections, duplicates text, undoes and preserves CRLF on save', async ({ page }) => {
   await nativeProject(page, { 'app.js': 'one\r\ntwo\r\nthree\r\nfour' });

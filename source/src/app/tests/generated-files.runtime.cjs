@@ -36,6 +36,31 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
   assert.throws(() => files.validateFiles([{ name: 'x', content: '한'.repeat(2 * 1024 * 1024) }]));
   const blocks = files.codeFiles('```python filename=src/안녕.py\nprint("안녕")\n```\n\n```md title=README.md\n# 사용법\n```\n```options\n{}\n```');
   assert.deepEqual(blocks.map(file => file.name), ['src/안녕.py', 'README.md']);
+  for (const [info, extension] of [['r', 'R'], ['R', 'R'], ['Rscript', 'R'], ['{r}', 'R'], ['python3', 'py'], ['nodejs', 'js'], ['html', 'html'], ['markdown', 'md'], ['unknown-language', 'txt']]) {
+    assert.equal(files.codeFiles('```' + info + '\nexample\n```')[0].name, 'file-1.' + extension);
+  }
+  assert.equal(fileLanguage('analysis.R').language, 'r');
+  assert.equal(files.codeFiles('```r filename="분석 코드.txt"\nx <- 1\n```')[0].name, '분석 코드.R');
+  assert.equal(files.codeFiles('```python filename=main\nprint(1)\n```')[0].name, 'main.py');
+  assert.equal(files.codeFiles('```r filename=../escape.R\nx <- 1\n```')[0].name, 'file-1.R');
+  assert.equal(files.codeFiles('```\nlibrary(ggplot2)\n```')[0].name, 'file-1.R');
+  const rBlocks = files.codeFiles(Array.from({ length: 5 }, () => '```R\nlibrary(ggplot2)\nx <- 1\n```').join('\n'));
+  assert.deepEqual(rBlocks.map(file => file.name), ['file-1.R', 'file-2.R', 'file-3.R', 'file-4.R', 'file-5.R']);
+  const documentFile = { name: '보고서.docx', content: '한글 문서 < & >\n둘째\t줄\n' };
+  const docx = files.generatedFileBytes(documentFile);
+  const docCheck = spawnSync('python', ['-c', 'import sys,io,zipfile; from docx import Document; b=sys.stdin.buffer.read(); z=zipfile.ZipFile(io.BytesIO(b)); assert z.testzip() is None; d=Document(io.BytesIO(b)); assert [p.text for p in d.paragraphs]==["한글 문서 < & >","둘째\\t줄",""]'], { input: docx });
+  assert.equal(docCheck.status, 0, docCheck.stderr.toString());
+  const documentZip = await files.generatedFilesZip([documentFile, ...rBlocks]);
+  const documentZipCheck = spawnSync('python', ['-c', 'import sys,io,zipfile; from docx import Document; z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; assert z.namelist()==["보고서.docx"]+[f"file-{i}.R" for i in range(1,6)]; assert Document(io.BytesIO(z.read("보고서.docx"))).paragraphs[0].text=="한글 문서 < & >"; assert z.read("file-5.R").decode()=="library(ggplot2)\\nx <- 1\\n"'], { input: documentZip });
+  assert.equal(documentZipCheck.status, 0, documentZipCheck.stderr.toString());
+  for (const name of ['fake.pdf', 'fake.doc', 'fake.xlsx', 'fake.pptx']) assert.throws(() => files.downloadFiles([{ name, content: 'plain text' }]));
+  global.window = { __TAURI_INTERNALS__: false };
+  await assert.rejects(() => files.serializeGeneratedFile({ name: '보고서.hwp', content: '한글' }), /Windows/);
+  global.window = { __TAURI_INTERNALS__: true };
+  nativeInvoke = async (command, args) => { assert.equal(command, 'convert_hancom_document'); assert.equal(args.format, 'HWP'); return [208,207,17,224,161,177,26,225]; };
+  assert.deepEqual(Array.from(await files.serializeGeneratedFile({ name: '보고서.hwp', content: '한글' })), [208,207,17,224,161,177,26,225]);
+  nativeInvoke = async () => { throw new Error('Hancom unavailable'); };
+  await assert.rejects(() => files.generatedFilesZip([{ name: '보고서.hwp', content: '한글' }]), /Hancom unavailable/);
   const zip = files.filesZip([...blocks, blocks[0], { name: 'empty.txt', content: '' }]);
   const check = spawnSync('python', ['-c', 'import sys,io,zipfile; z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; assert z.namelist()==["src/안녕.py","README.md","src/안녕-2.py","empty.txt"]; assert z.read("src/안녕.py").decode()==\'print("안녕")\\n\'; assert z.read("empty.txt")==b""'], { input: zip });
   assert.equal(check.status, 0, check.stderr.toString());
@@ -43,6 +68,8 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
   const call = (name, args) => runtime.execute({ id: 'test', type: 'function', function: { name, arguments: JSON.stringify(args) } });
   const result = await call('create_download', { files: blocks });
   assert.deepEqual(result.generatedFiles, blocks);
+  assert.equal((await call('create_download', { files: [{ name: 'analysis.txt', content: 'library(ggplot2)\nx <- 1' }] })).generatedFiles[0].name, 'analysis.R');
+  assert.equal((await call('create_download', { files: [{ name: 'fake.pdf', content: 'plain text' }] })).error, true);
   assert.equal(JSON.parse(result.content).status, 'ready');
   assert.equal((await call('create_download', { files: [{ name: '../escape.py', content: '' }] })).error, true);
   assert.equal((await call('export_chat_history', {})).generatedFiles[0].content, '# 대화\n질문과 답변');
@@ -78,6 +105,9 @@ const { prepareToolCallsForStorage } = load('../src/features/chatHistory/toolCal
   assert.equal(JSON.parse((await projectCall('write_project_files', { files: edits })).content).status, 'saved');
   assert.deepEqual(calls.at(-1), { command: 'write_project_files', args: { id: project.id, files: edits } });
   assert.equal(changeEvents, 1);
+  await projectWorkspace.writeProjectFiles(project, [documentFile]);
+  assert.deepEqual(calls.at(-1).args.files[0].bytes, Array.from(docx));
+  await assert.rejects(() => projectWorkspace.writeProjectFiles(project, [{ ...documentFile, expectedContent: 'old' }]), /새 파일 이름/);
   const targetRuntime = buildFileRuntime('', project, 'src/main.py');
   assert.deepEqual(targetRuntime.tools.map(tool => tool.function.name), ['read_project_file', 'edit_project_file']);
   const targetCall = (name, args = {}) => targetRuntime.execute({ id: 'target', type: 'function', function: { name, arguments: JSON.stringify(args) } });

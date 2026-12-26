@@ -9,6 +9,16 @@
     "edit"
   ],
   "appFeatures": [
+    "accurate-generated-file-extensions",
+    "real-docx-export",
+    "hancom-hwp-hwpx-export",
+    "accurate-file-generation-skill",
+    "chat-response-token-stats",
+    "cloud-chat-live-streaming",
+    "cloud-connection-deduplication",
+    "integrated-agent-terminal",
+    "agent-terminal-ctrl-backtick",
+    "project-and-home-terminal-tabs",
     "collapsible-agent-footer-settings",
     "agent-task-tabs",
     "movable-agent-task-dock",
@@ -96,7 +106,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "A93870EDFAAA3CADAF21437039E68132495F3AD09E7DA045ABDC8FE72B75E3F3"
+      "sha256": "BBAA0C73F447A22697FB457489661BECEE544EC582A9F52618A4C361A75B4093"
     },
     {
       "path": "bin\\lemonade-app.cmd",

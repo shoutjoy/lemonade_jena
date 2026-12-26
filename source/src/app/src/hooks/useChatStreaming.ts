@@ -239,7 +239,10 @@ export function useChatStreaming(
               const { requestCloudCompletion } = await import('../features/cloudAI/cloudAI');
               const { buildChatContextUsage } = await import('../features/chat/contextUsage');
               let usage: AgentStats | undefined;
-              const result = await requestCloudCompletion(cloudConfig, input, controller.signal, callbacks.tools || [], stats => { usage = stats; }, true);
+              const result = await requestCloudCompletion(cloudConfig, input, controller.signal, callbacks.tools || [], stats => { usage = stats; }, true, (content, reasoning) => {
+                if (reasoning) callbacks.onReasoning?.('', reasoning);
+                if (content) callbacks.onToken?.('', content);
+              });
               if (controller.signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
               const content = typeof result.message.content === 'string' ? result.message.content : '';
               const reasoning = typeof (result.message as any).reasoning_content === 'string' ? (result.message as any).reasoning_content : '';

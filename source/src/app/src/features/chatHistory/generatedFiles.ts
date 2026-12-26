@@ -23,21 +23,52 @@ export function validateFiles(value: unknown): GeneratedFile[] {
   });
 }
 
-const extensions: Record<string, string> = { python: 'py', javascript: 'js', typescript: 'ts', markdown: 'md', shell: 'sh', bash: 'sh', powershell: 'ps1', csharp: 'cs', cpp: 'cpp', html: 'html', css: 'css', json: 'json', yaml: 'yaml', yml: 'yml', sql: 'sql', rust: 'rs', java: 'java', go: 'go', text: 'txt', txt: 'txt', py: 'py', js: 'js', ts: 'ts', tsx: 'tsx', jsx: 'jsx', md: 'md' };
+const extensions: Record<string, string> = {
+  r: 'R', rscript: 'R', s: 'R', python: 'py', python3: 'py', py: 'py',
+  javascript: 'js', js: 'js', node: 'js', nodejs: 'js', typescript: 'ts', ts: 'ts', tsx: 'tsx', jsx: 'jsx',
+  markdown: 'md', md: 'md', rmarkdown: 'Rmd', rmd: 'Rmd', shell: 'sh', sh: 'sh', bash: 'sh',
+  powershell: 'ps1', ps1: 'ps1', csharp: 'cs', 'c#': 'cs', cpp: 'cpp', 'c++': 'cpp', c: 'c',
+  html: 'html', htm: 'html', xml: 'xml', css: 'css', scss: 'scss', json: 'json', yaml: 'yaml', yml: 'yml',
+  sql: 'sql', rust: 'rs', rs: 'rs', java: 'java', go: 'go', ruby: 'rb', php: 'php', swift: 'swift',
+  kotlin: 'kt', toml: 'toml', csv: 'csv', tsv: 'tsv', text: 'txt', plaintext: 'txt', txt: 'txt',
+  docx: 'docx', hwp: 'hwp', hwpx: 'hwpx',
+};
+
+function inferredExtension(content: string): string | undefined {
+  if (/^\s*(?:<!doctype html|<html[\s>])/i.test(content)) return 'html';
+  if (/^\s*(?:library\([\w."']+\)|require\([\w.]+\))|^[\w.]+\s*<-\s*/m.test(content)) return 'R';
+  if (/^(?:from [\w.]+ import |import [\w.]+(?: as \w+)?\s*$|def \w+\([^\n]*\):|if __name__\s*==)/m.test(content)) return 'py';
+  if (/^(?:(?:export )?(?:const|let|var) \w+\s*=|(?:export )?(?:async )?function \w+\()/m.test(content)) return 'js';
+  return undefined;
+}
 
 export function codeFiles(content: string): GeneratedFile[] {
   const files: GeneratedFile[] = [];
   for (const token of new MarkdownIt().parse(content, {})) {
-    if (token.type !== 'fence' || !token.content || token.info.trim() === 'options') continue;
+    if (token.type !== 'fence' || !token.content || token.info.trim().toLowerCase() === 'options') continue;
     const info = token.info.trim();
-    const language = info.split(/\s+/)[0].toLowerCase();
-    const explicit = info.match(/(?:filename|file|title)=["']?([^\s"']+)/i)?.[1]
-      || info.split(/\s+/).find(part => /\.[a-z0-9]+$/i.test(part));
-    let name = explicit || `file-${files.length + 1}.${extensions[language] || 'txt'}`;
-    try { validateFiles([{ name, content: token.content }]); } catch { name = `file-${files.length + 1}.${extensions[language] || 'txt'}`; }
+    const language = info.split(/\s+/)[0].toLowerCase().replace(/^\{\.?([^},]+).*$/, '$1');
+    const explicit = info.match(/(?:filename|file|title)=(?:"([^"\n]+)"|'([^'\n]+)'|([^\s]+))/i);
+    let name = explicit ? explicit[1] || explicit[2] || explicit[3]
+      : info.split(/\s+/).find(part => /\.[a-z0-9]+$/i.test(part));
+    const extension = ((!language || ['text', 'plaintext', 'txt'].includes(language)) ? inferredExtension(token.content) : undefined) || extensions[language] || 'txt';
+    if (name && (!/\.[^/.]+$/.test(name) || (/\.txt$/i.test(name) && extension !== 'txt'))) {
+      name = name.replace(/\.txt$/i, '') + '.' + extension;
+    }
+    name ||= `file-${files.length + 1}.${extension}`;
+    try { validateFiles([{ name, content: token.content }]); } catch { name = `file-${files.length + 1}.${extension}`; }
     files.push({ name, content: token.content });
   }
   return uniqueFiles(files);
+}
+
+export function downloadFiles(value: unknown): GeneratedFile[] {
+  return uniqueFiles(validateFiles(value).map(file => {
+    const extension = /\.txt$/i.test(file.name) ? inferredExtension(file.content) : undefined;
+    const normalized = { ...file, name: extension ? file.name.replace(/\.txt$/i, '.' + extension) : file.name };
+    checkGeneratedFormat(normalized.name);
+    return normalized;
+  }));
 }
 
 export function uniqueFiles(files: GeneratedFile[]): GeneratedFile[] {
@@ -65,14 +96,23 @@ function crc32(bytes: Uint8Array): number {
 }
 
 export function filesZip(input: GeneratedFile[]): Uint8Array {
-  const files = validateFiles(uniqueFiles(input));
+  return zipEntries(validateFiles(uniqueFiles(input)).map(file => ({ name: file.name, data: generatedFileBytes(file) })));
+}
+
+export async function generatedFilesZip(input: GeneratedFile[]): Promise<Uint8Array> {
+  const entries = await Promise.all(validateFiles(uniqueFiles(input)).map(async file => ({ name: file.name, data: await serializeGeneratedFile(file) })));
+  return zipEntries(entries);
+}
+
+function zipEntries(files: { name: string; data: Uint8Array }[]): Uint8Array {
+  if (files.reduce((size, file) => size + file.data.length, 0) > MAX_BYTES) throw new Error('변환된 파일 전체 크기는 5MB까지 지원합니다.');
   const local: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
   let centralSize = 0;
   for (const file of files) {
     const name = encoder.encode(file.name);
-    const data = encoder.encode(file.content);
+    const data = file.data;
     const crc = crc32(data);
     const header = new Uint8Array(30 + name.length);
     const view = new DataView(header.buffer);
@@ -108,7 +148,38 @@ export async function saveDownload(filename: string, bytes: Uint8Array): Promise
   return '다운로드를 시작했습니다.';
 }
 
-export function saveGeneratedFile(file: GeneratedFile): Promise<string> {
+export async function saveGeneratedFile(file: GeneratedFile): Promise<string> {
   const validated = validateFiles([file])[0];
-  return saveDownload(validated.name, encoder.encode(validated.content));
+  return saveDownload(validated.name, await serializeGeneratedFile(validated));
+}
+
+export function isDocumentFile(name: string): boolean { return /\.(docx|hwp|hwpx)$/i.test(name); }
+
+const xml = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+
+function checkGeneratedFormat(name: string) {
+  if (/\.(doc|pdf|xlsx|pptx|zip|png|jpg|jpeg|gif|exe)$/i.test(name)) throw new Error('이 형식은 텍스트로 생성할 수 없습니다. 전용 변환 도구를 사용하세요.');
+}
+
+export function generatedFileBytes(file: GeneratedFile): Uint8Array {
+  checkGeneratedFormat(file.name);
+  if (/\.(hwp|hwpx)$/i.test(file.name)) throw new Error('HWP/HWPX는 Windows 데스크톱의 한컴 변환기가 필요합니다.');
+  if (!/\.docx$/i.test(file.name)) return encoder.encode(file.content);
+  const paragraphs = file.content.split(/\r?\n/).map(line => '<w:p><w:r>' + line.split('\t').map(text => `<w:t xml:space="preserve">${xml(text)}</w:t>`).join('<w:tab/>') + '</w:r></w:p>').join('');
+  const parts = [
+    { name: '[Content_Types].xml', content: '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' },
+    { name: '_rels/.rels', content: '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>' },
+    { name: 'word/document.xml', content: `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs}<w:sectPr/></w:body></w:document>` },
+  ];
+  return zipEntries(parts.map(part => ({ name: part.name, data: encoder.encode(part.content) })));
+}
+
+export async function serializeGeneratedFile(file: GeneratedFile): Promise<Uint8Array> {
+  if (/\.(hwp|hwpx)$/i.test(file.name)) {
+    if (!window.__TAURI_INTERNALS__) throw new Error('HWP/HWPX 생성은 한컴오피스가 설치된 Windows 데스크톱 앱에서 지원합니다.');
+    const { invoke } = await import('@tauri-apps/api/core');
+    return new Uint8Array(await invoke<number[]>('convert_hancom_document', { content: file.content, format: file.name.toLowerCase().endsWith('.hwpx') ? 'HWPX' : 'HWP' }));
+  }
+  return generatedFileBytes(file);
 }

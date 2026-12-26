@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import api, { type ChatMessage, type LoadedModel, type ModelInfo } from '../api';
+import api, { type ChatMessage, type ChatCompletionStats, type LiveStreamStats, type LoadedModel, type ModelInfo } from '../api';
 import { carryMeasuredImageCost, effectiveSlotContextSize, estimateChatContextUsage, withPendingImageCost, type ChatContextUsage } from '../features/chat/contextUsage';
 import { useI18n } from '../i18n';
 import './ContextMeter.css';
 
 interface ContextMeterProps {
   contextTokens?: number;
+  responseStats?: ChatCompletionStats | LiveStreamStats | null;
   model: LoadedModel | null;
   modelInfo?: ModelInfo | null;
   usage: ChatContextUsage | null;
@@ -23,9 +24,8 @@ const format = (count: number) => count.toLocaleString();
 type PartId = 'system' | 'definitions' | 'conversation' | 'results' | 'other' | 'thinking' | 'answer';
 interface Part { id: PartId; label: string; tokens: number; estimated: boolean }
 
-/** One 30px circular button, directly before Effective Settings. */
 const ContextMeter: React.FC<ContextMeterProps> = ({
-  model, modelInfo, usage, history = [], previousUsage = null, pendingImageCount = 0, contextTokens,
+  model, modelInfo, usage, history = [], previousUsage = null, pendingImageCount = 0, contextTokens, responseStats,
   mcpEnabled = false, mcpServerIds = [], mcpToolNames = null,
 }) => {
   const { t } = useI18n();
@@ -149,7 +149,11 @@ const ContextMeter: React.FC<ContextMeterProps> = ({
   const activeSegment = segments.find(part => part.id === highlighted);
 
   return (
-    <div className="composer__context-meter" ref={rootRef}>
+    <div className="composer__context-meter composer__response-stats" ref={rootRef} role="group" aria-label="응답 통계">
+      <span className="response-stats__item" title="입력 컨텍스트 + 추론 + 답변 토큰. 원형 버튼에서 상세 내역을 확인할 수 있습니다.">
+        컨텍스트 <strong>{used === null ? '—' : `${displayed?.promptEstimated || displayed?.completionEstimated ? '≈' : ''}${format(used)}`}{windowTokens !== null ? ` / ${format(windowTokens)}` : ''}</strong> tok
+        {percent !== null && <span className="response-stats__percent">({percentLabel})</span>}
+      </span>
       <button
         ref={triggerRef}
         type="button"
@@ -172,6 +176,15 @@ const ContextMeter: React.FC<ContextMeterProps> = ({
           )}
         </svg>
       </button>
+      <span className="response-stats__item" title="추론에 사용한 토큰. ≈는 추정값입니다.">
+        추론 <strong>{responseStats ? `${responseStats.context?.completionEstimated || (responseStats.reasoningTokens > 0 && responseStats.context?.thinkingEstimated !== false) ? '≈' : ''}${format(responseStats.reasoningTokens)}` : '—'}</strong> tok
+      </span>
+      <span className="response-stats__item" title="추론을 제외한 답변 토큰. ≈는 추정값입니다.">
+        답변 <strong>{responseStats ? `${responseStats.context?.completionEstimated || (responseStats.reasoningTokens > 0 && responseStats.context?.thinkingEstimated !== false) ? '≈' : ''}${format(responseStats.tokens)}` : '—'}</strong> tok
+      </span>
+      <span className="response-stats__item" title="추론과 답변을 포함한 생성 속도. ≈는 추정값입니다.">
+        속도 <strong>{responseStats && Number(responseStats.tps) > 0 ? `${responseStats.tpsEstimated ? '≈' : ''}${Number(responseStats.tps).toFixed(1)}` : '—'}</strong> tok/s
+      </span>
       {open && (
         <section className="context-meter__popover" role="dialog" aria-label={t('Context usage')}>
           <div className="context-meter__heading">

@@ -99,9 +99,9 @@ assert.equal(buildChatContextUsage(messages, tools, null, 4, null), null,
 const partial = buildChatContextUsage(messages, [], 12, null, null);
 assert.equal(partial.completionTokens, null, 'unknown answer tokens must not silently become zero');
 
-// Wiring and placement: the button belongs directly before Effective Settings.
+// Usage stays visible below the input and research controls.
 const chat = fs.readFileSync(path.join(root, 'src/components/ChatView.tsx'), 'utf8');
-assert.match(chat, /<ContextMeter[\s\S]{0,200}model=\{cloudProfile \? null : currentLoadedModel\}[\s\S]{0,200}usage=\{displayedContextUsage\}[\s\S]{0,450}\/>[\s\S]{0,90}\{canShowEffectiveSettings && \(/);
+assert.match(chat, /<ContextMeter[\s\S]{0,200}model=\{cloudProfile \? null : currentLoadedModel\}[\s\S]{0,200}usage=\{displayedContextUsage\}[\s\S]{0,550}\/>[\s\S]{0,90}\{modeSupportsChatCompletions && <ProjectWorkspace/);
 assert.match(chat, /message\.model\?\.name\?\.toLowerCase\(\) === currentModel\.toLowerCase\(\)/);
 const hook = fs.readFileSync(path.join(root, 'src/hooks/useChatStreaming.ts'), 'utf8');
 assert.match(hook, /complete\(model, requestMessages,[\s\S]{0,190}includeUsage: true/);
@@ -257,3 +257,6 @@ assert.ok(secondImageStream.systemTokens > 0 && secondImageStream.toolDefinition
 assert.equal(withPendingImageCost(estimateChatContextUsage([], []), 1, null).otherTokens,
   ESTIMATED_IMAGE_TOKENS, 'first image in an otherwise empty chat is visible before sending');
 console.log('PASS: pending images, carried media usage, stable system/tools and zero-prompt protection');
+
+assert.equal(withGeneratedContextUsage(context, 40, 20, 21, 5).thinkingEstimated, false);
+assert.equal(withGeneratedContextUsage(context, 40, 20, 21).thinkingEstimated, true);

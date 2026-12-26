@@ -16,9 +16,13 @@ pub(crate) async fn save_download(filename: String, bytes: Vec<u8>) -> Result<bo
     let filename = std::path::Path::new(&filename).file_name()
         .and_then(|name| name.to_str()).filter(|name| !name.is_empty())
         .ok_or_else(|| "Invalid filename".to_string())?;
-    let file = rfd::AsyncFileDialog::new().set_title("Save download")
-        .set_file_name(filename).save_file().await;
+    let extension = std::path::Path::new(filename).extension().and_then(|s| s.to_str()).unwrap_or("");
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Save download").set_file_name(filename);
+    if !extension.is_empty() { dialog = dialog.add_filter(extension.to_uppercase(), &[extension]); }
+    let file = dialog.save_file().await;
     let Some(file) = file else { return Ok(false); };
+    let selected = file.path().extension().and_then(|s| s.to_str()).unwrap_or("");
+    if !selected.eq_ignore_ascii_case(extension) { return Err(format!("파일 확장자는 .{extension} 이어야 합니다. 다시 저장해 주세요.")); }
     file.write(&bytes).await.map_err(|error| error.to_string())?;
     Ok(true)
 }

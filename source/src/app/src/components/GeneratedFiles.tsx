@@ -3,7 +3,7 @@ import { replaceCodeSelection, type CodeSelection } from '../features/chatHistor
 import FileDownloadButton from './FileDownloadButton';
 import { openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { saveFilesToProject } from '../features/chatHistory/projectWorkspace';
-import { filesZip, saveDownload, saveGeneratedFile, validateFiles, type GeneratedFile } from '../features/chatHistory/generatedFiles';
+import { generatedFilesZip, saveDownload, saveGeneratedFile, validateFiles, type GeneratedFile } from '../features/chatHistory/generatedFiles';
 
 export default function GeneratedFiles({ files, codeTarget, disabled }: { files: GeneratedFile[]; codeTarget?: CodeSelection; disabled?: boolean }) {
   const [status, setStatus] = useState('');
@@ -14,7 +14,7 @@ export default function GeneratedFiles({ files, codeTarget, disabled }: { files:
     setBusy(true);
     try {
       validateFiles(files);
-      setStatus(await (toFolder ? saveFilesToProject(file ? [file] : files) : file ? saveGeneratedFile(file) : saveDownload('generated-code.zip', filesZip(files))));
+      setStatus(await (toFolder ? saveFilesToProject(file ? [file] : files) : file ? saveGeneratedFile(file) : saveDownload('generated-code.zip', await generatedFilesZip(files))));
     } catch (error) { setStatus(`저장 실패: ${error instanceof Error ? error.message : String(error)}`); }
     finally { setBusy(false); }
   };

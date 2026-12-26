@@ -24,7 +24,7 @@ test('AI Studio defaults and discovers all returned models after entering a key'
   await expect(model).toHaveValue('gemini-other');
   await dialog.getByRole('button', { name: '연결·모델 목록 새로고침' }).click();
   await expect(models).toBeEnabled();
-  expect(calls).toBe(2);
+  await expect.poll(() => calls).toBe(2);
   await dialog.getByRole('button', { name: '설정 저장·적용' }).click();
   const saved = await page.evaluate(() => localStorage.getItem('jena_cloud_ai_settings_v1')!);
   expect(saved).toContain('gemini-other');

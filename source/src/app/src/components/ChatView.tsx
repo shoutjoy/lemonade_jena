@@ -8,7 +8,7 @@ import ProjectWorkspace from './ProjectWorkspace';
 import { useProject } from '../features/chatHistory/projectWorkspace';
 import { PROJECT_FILE_DISCUSSION, openCodeWorkspace } from '../features/chatHistory/codeWorkspace';
 import { activeSkillsPrompt } from '../features/extensions/skills';
-import { codeFiles, filesZip, saveDownload, uniqueFiles, validateFiles } from '../features/chatHistory/generatedFiles';
+import { codeFiles, generatedFilesZip, saveDownload, uniqueFiles, validateFiles, downloadFiles } from '../features/chatHistory/generatedFiles';
 import { buildFileRuntime } from '../tools/fileTools';
 import React, { Suspense, lazy, useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import type { ChatMessage, ChatCompletionStats, ConnectionStatus, LoadedModel, ModelInfo, RealtimeTranscriptionHandle } from '../api';
@@ -2550,9 +2550,9 @@ const ChatView: React.FC<ChatViewProps> = ({
       if (action === 'zip') {
         const files = activeConvo.messages.filter(message => message.role === 'assistant').flatMap((message, index) => [
           ...codeFiles(message.content),
-          ...(message.toolCalls || []).flatMap(call => call.generatedFiles || []),
+          ...(message.toolCalls || []).flatMap(call => call.generatedFiles ? downloadFiles(call.generatedFiles) : []),
         ].map(file => ({ ...file, name: `answer-${index + 1}/${file.name}` })));
-        setConversationActionStatus(await saveDownload(conversationFilename(activeConvo.title).replace(/\.md$/i, '.zip'), filesZip([{ name: 'conversation.md', content: text }, ...files])));
+        setConversationActionStatus(await saveDownload(conversationFilename(activeConvo.title).replace(/\.md$/i, '.zip'), await generatedFilesZip([{ name: 'conversation.md', content: text }, ...files])));
       } else if (action === 'copy') {
         await copyTextToClipboard(text);
         setConversationActionStatus(t('Conversation copied'));
@@ -2593,6 +2593,18 @@ const ChatView: React.FC<ChatViewProps> = ({
     && liveModel?.name?.toLowerCase() === currentModel.toLowerCase()
     ? streaming.getLiveStats(activeId)?.context ?? null : null;
   const displayedContextUsage = isStreaming ? liveContextUsage : contextUsage;
+  const lastResponseStats = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (message.role === 'user' && (message.startsNewContext || message.isContinuation)) break;
+      if (message.role !== 'assistant' || !message.stats) continue;
+      return message.model?.name?.toLowerCase() === currentModel.toLowerCase() ? message.stats : null;
+    }
+    return null;
+  }, [messages, currentModel]);
+  const displayedResponseStats = isStreaming
+    ? (liveModel?.name?.toLowerCase() === currentModel.toLowerCase() ? currentLiveStats : null)
+    : lastResponseStats;
   const contextHistory = useMemo(() => requestHistory(activeConvo?.messages || [], { role: 'user', content: '' })
     .filter(message => {
       if (message.role === 'assistant' && !isPersistableAssistantMessage(message)) return false;
@@ -5183,20 +5195,7 @@ ${index}`;
               )}
             </div>
           )}
-          {modeSupportsChatCompletions && (
-            <ContextMeter
-              model={cloudProfile ? null : currentLoadedModel}
-              contextTokens={cloudProfile?.contextTokens}
-              modelInfo={currentEffectiveSettingsModelInfo}
-              usage={displayedContextUsage}
-              history={contextHistory}
-              previousUsage={contextUsage}
-              pendingImageCount={supportsChatImageInput && !isCollectionModel(currentKnownModelInfo) ? pendingImages.length : 0}
-              mcpEnabled={useMcp && !toolsUnavailable}
-              mcpServerIds={selectedMcpServerIds}
-              mcpToolNames={selectedMcpToolNames}
-            />
-          )}
+
           {canShowEffectiveSettings && (
             <button
               type="button"
@@ -6122,6 +6121,21 @@ ${index}`;
             </select>
           </label>
         </div>} />}
+          {modeSupportsChatCompletions && (
+            <ContextMeter
+              model={cloudProfile ? null : currentLoadedModel}
+              contextTokens={cloudProfile?.contextTokens}
+              modelInfo={currentEffectiveSettingsModelInfo}
+              usage={displayedContextUsage}
+              responseStats={displayedResponseStats}
+              history={contextHistory}
+              previousUsage={contextUsage}
+              pendingImageCount={supportsChatImageInput && !isCollectionModel(currentKnownModelInfo) ? pendingImages.length : 0}
+              mcpEnabled={useMcp && !toolsUnavailable}
+              mcpServerIds={selectedMcpServerIds}
+              mcpToolNames={selectedMcpToolNames}
+            />
+          )}
         {modeSupportsChatCompletions && <ProjectWorkspace disabled={isBusy} />}
         {modeSupportsChatCompletions && <div className="composer__writing-style composer__document-input">
           <button type="button" className="btn btn--ghost" disabled={isBusy} onClick={() => openCodeWorkspace()}>문서 열기</button>
@@ -6632,7 +6646,7 @@ const MessageBubble: React.FC<{ message: Message; codeTarget?: CodeSelection; ma
         {!codeTarget && !message.selectionEdit && <GeneratedFiles codeTarget={codeTarget} disabled={actionsDisabled} files={uniqueFiles([
           ...codeFiles(message.content || ''),
           ...(message.toolCalls || []).filter(call => call.status === 'done').flatMap(call => {
-            try { return call.generatedFiles ? validateFiles(call.generatedFiles) : []; } catch { return []; }
+            try { return call.generatedFiles ? downloadFiles(call.generatedFiles) : []; } catch { return []; }
           }),
         ])} />}
         {onContinue && <button type="button" className="message__action" disabled={actionsDisabled} onClick={onContinue}>이어쓰기</button>}

@@ -18,6 +18,7 @@ export interface ChatContextUsage {
   completionEstimated?: boolean;
   /** Thinking tokens are not sent again as chat history. */
   thinkingTokens?: number;
+  thinkingEstimated?: boolean;
   answerTokens?: number;
 }
 
@@ -244,6 +245,7 @@ export function withGeneratedContextUsage(
     completionTokens,
     completionEstimated: reported === null,
     thinkingTokens,
+    thinkingEstimated: reported === null || reportedReasoning === null,
     answerTokens: completionTokens - thinkingTokens,
   };
 }

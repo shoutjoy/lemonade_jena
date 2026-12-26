@@ -10,6 +10,7 @@ import { AGENT_FILE_TARGET, REQUEST_AGENT_FILE, openCodeWorkspace } from '../fea
 import { validateFiles, saveDownload } from '../features/chatHistory/generatedFiles';
 import { copyTextToClipboard } from '../clipboard';
 import { Icon } from './Icon';
+import AgentTerminal, { type TerminalTab } from './AgentTerminal';
 import './CodingAgentView.css';
 
 type Props = { isVisible: boolean; currentModel: string | null; serverModels: ModelInfo[]; onBusyChange: (busy: boolean) => void };
@@ -20,6 +21,25 @@ type PendingCommand = { projectPath?: string; command: string; resolve: (approve
 export default function CodingAgentView({ isVisible, currentModel, serverModels, onBusyChange }: Props) {
   const project = useProject();
   const native = Boolean(window.__TAURI_INTERNALS__);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
+  const [activeTerminal, setActiveTerminal] = useState('');
+  const newTerminal = (inProject: boolean) => {
+    if (!native || terminalTabs.length >= 8) return;
+    const tab = { id: crypto.randomUUID(), projectId: inProject ? project?.id : undefined, label: inProject && project ? project.path : '홈' };
+    setTerminalTabs(tabs => [...tabs, tab]); setActiveTerminal(tab.id); setTerminalOpen(true);
+  };
+  const toggleTerminal = () => {
+    if (!native) return;
+    if (!terminalTabs.length) newTerminal(Boolean(project));
+    else setTerminalOpen(open => !open);
+  };
+  const closeTerminal = (id: string) => {
+    const remaining = terminalTabs.filter(tab => tab.id !== id);
+    setTerminalTabs(remaining);
+    if (activeTerminal === id) setActiveTerminal(remaining[remaining.length - 1]?.id || '');
+    if (!remaining.length) setTerminalOpen(false);
+  };
   const [model, setModel] = useState('Qwen3.5-4B-GGUF');
   const [taskTabs, setTaskTabs] = useState([{ id: 'task-1', title: '작업 1', text: '' }]);
   const [activeTaskTab, setActiveTaskTab] = useState('task-1');
@@ -315,6 +335,12 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (!isVisible) return;
+      if (event.ctrlKey && !event.altKey && !event.shiftKey && (event.code === 'Backquote' || event.key === '`')) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (!event.repeat) toggleTerminal();
+        return;
+      }
+      if ((event.target as HTMLElement)?.closest('.agent-terminal')) return;
       if (busy && event.key === 'Escape') { event.preventDefault(); stop(); return; }
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey
         || !(event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter')) return;
@@ -378,6 +404,9 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   return <section className="coding-agent" aria-label="코딩 에이전트">
     <nav className="coding-agent__menu" aria-label="Agent 메뉴" onKeyDown={event => { if (event.key === 'Escape' && settingsRef.current) { settingsRef.current.open = false; settingsRef.current.querySelector('summary')?.focus(); } }}>
       <button type="button" className="btn btn--ghost" onClick={() => openCodeWorkspace()}>프로젝트</button>
+      <button type="button" className="btn btn--ghost" disabled={!native} aria-expanded={terminalOpen} aria-controls="agent-terminal" title="터미널 표시/숨기기 (Ctrl+`)" onClick={toggleTerminal}>터미널 (Ctrl+`)</button>
+      <button type="button" className="btn btn--ghost" disabled={!native || !project || terminalTabs.length >= 8} onClick={() => newTerminal(true)}>프로젝트 폴더 터미널</button>
+      <button type="button" className="btn btn--ghost" disabled={!native || terminalTabs.length >= 8} onClick={() => newTerminal(false)}>새 터미널</button>
     <details ref={settingsRef} className="coding-agent__settings"><summary>편집 대상</summary><div className="coding-agent__menu-panel">
       <div className="coding-agent__actions coding-agent__target-actions">
         <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => openCodeWorkspace()}>편집기 열기</button>
@@ -411,6 +440,13 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <button type="button" className="btn btn--ghost" aria-expanded={historyOpen} aria-controls="coding-agent-history" onClick={() => setHistoryOpen(open => !open)}>히스토리 ({histories.length})</button>
       <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} onClick={() => { historyStarted.current = true; setSelectedHistory(undefined); setEvents([]); setRunInfo(undefined); setStats(undefined); setElapsed(0); setJobs([]); setTask(''); inputRef.current?.focus(); }}>새 작업</button>
     </nav>
+    <section id="agent-terminal" className="agent-terminal" hidden={!terminalOpen} aria-label="Agent 터미널">
+      <div className="agent-terminal__toolbar">
+        <div role="tablist" aria-label="터미널 목록">{terminalTabs.map((tab, index) => <button key={tab.id} type="button" className="btn btn--ghost" role="tab" aria-selected={activeTerminal === tab.id} onClick={() => setActiveTerminal(tab.id)} title={tab.label}>터미널 {index + 1} · {tab.projectId ? '프로젝트' : '홈'}</button>)}</div>
+        <button type="button" className="btn btn--ghost" onClick={() => setTerminalOpen(false)}>터미널 숨기기</button>
+      </div>
+      {terminalTabs.map(tab => <AgentTerminal key={tab.id} tab={tab} visible={terminalOpen && isVisible && activeTerminal === tab.id} onClose={() => closeTerminal(tab.id)} />)}
+    </section>
     <div className="coding-agent__scroll">
     <section id="coding-agent-history" className="coding-agent__history" aria-label="Agent 히스토리" hidden={!historyOpen}>
       <h2>Agent 히스토리</h2>
