@@ -2,6 +2,31 @@ import { expect, test, type Page } from '@playwright/test';
 
 const model = 'Qwen3.5-4B-GGUF';
 
+test('Agent shows folder scope and command permission without opening settings, and explains blocked shortcuts', async ({ page }, testInfo) => {
+  await nativeProject(page, { 'app.js': 'hello' });
+  await mockModel(page);
+  await page.setViewportSize({ width: 1510, height: 850 });
+  await page.addInitScript(() => { localStorage.setItem('jena_agent_task_dock', 'right'); localStorage.setItem('lemonade_theme', 'dark'); });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  const scope = agent.getByRole('region', { name: '실행 범위와 명령 설정' });
+  await expect(scope).toContainText('폴더 전체 작업');
+  await expect(scope).toContainText('C:\\Agent Test Project');
+  await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeVisible();
+  await page.keyboard.press('Control+Enter');
+  await expect(agent.locator('.coding-agent__composer .coding-agent__notice-text')).toContainText('작업 명령을 입력');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:agent-file-target', { detail: { name: 'app.js', projectId: 'test-project' } })));
+  await expect(scope).toContainText('지정 파일만 수정');
+  await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeDisabled();
+  await scope.getByRole('button', { name: '폴더 전체로 전환' }).click();
+  await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('agent-scope-folder.png') });
+  await page.getByRole('button', { name: 'Agent 작업 폴더 연결 해제', exact: true }).click();
+  await page.getByLabel('작업 명령', { exact: true }).fill('폴더 파일을 확인해 줘');
+  await page.keyboard.press('Control+Enter');
+  await expect(agent.locator('.coding-agent__composer .coding-agent__notice-text')).toContainText('Agent 작업 폴더를 연결');
+});
+
 test('editor persists granular undo, confirmed baseline and recovery across reload', async ({ page }) => {
   await nativeProject(page, { 'app.js': 'one\ntwo\nthree' });
   await mockModel(page);

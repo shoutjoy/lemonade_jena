@@ -649,12 +649,19 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     <div className="code-workspace__layout">
       <aside ref={explorerRef} hidden={!explorerOpen}>
         <div className="code-workspace__section-title">탐색기</div>
+        <section className="code-workspace__connection" data-connected={Boolean(project)} aria-label="폴더 연결 상태">
+          <strong>{project ? '● 폴더 연결됨' : '○ 폴더 미연결'}</strong>
+          <span>{scopeLabel}</span>
+          <small>{project?.path || '작업할 폴더를 아래에서 선택하세요.'}</small>
+          {assistantTarget === 'agent' && <small>연결한 폴더가 Agent의 기본 작업 범위입니다.</small>}
+        </section>
         <button type="button" className="btn btn--ghost" title="현재 펼쳐진 Explorer의 파일·폴더 경로를 표시 순서대로 복사합니다. 접힌 폴더 내부와 아직 불러오지 않은 항목은 제외합니다." onClick={() => void copyExplorer()}>Explorer 목록 복사</button>
         {native && <div className="code-workspace__project-actions">
           <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { const chosen = await selectProject(assistantTarget); if (chosen) { setProject(chosen, assistantTarget); setStatus(`${scopeLabel} 폴더를 연결했습니다. 다른 작업 공간의 폴더는 변경되지 않습니다.`); } })}>{scopeLabel} 폴더 열기</button>
           {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(() => disconnectProject(assistantTarget))}>{scopeLabel} 폴더 연결 해제</button>}
         </div>}
-        <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => inputRef.current?.click()}>내 파일 열기</button>
+        <div className="code-workspace__file-heading"><strong>파일 보기 · 편집</strong><small>파일 열기와 Agent 편집 대상 지정은 별개입니다.</small></div>
+        <button type="button" className="btn btn--ghost code-workspace__open-file" disabled={locked} onClick={() => inputRef.current?.click()}>내 파일 열기</button>
         <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setBackups((await listHistories()).filter(saved => assistantTarget === 'chat' ? saved.key.startsWith('chat:') || saved.key.startsWith('document:') : saved.key.startsWith('agent:') || saved.key.startsWith('project:'))); })}>보관된 편집 복구</button>
         {backups && <div className="code-workspace__backups"><button type="button" className="btn btn--ghost" onClick={() => setBackups(null)}>복구 목록 닫기</button>{backups.length === 0 && <p>보관된 이력이 없습니다.</p>}{backups.map(saved => <button key={saved.key} type="button" className="code-workspace__file" disabled={locked} title={saved.key} onClick={() => {
           addTab({ name: saved.name, content: saved.content }, 'generated', undefined, true, ++nextGroup);

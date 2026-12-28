@@ -339,7 +339,9 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const start = (checkOnly: boolean) => {
     if (checkOnly) { if (native && effectiveModel && !controller.current) void execute(); return; }
     const submittedTask = (inputRef.current?.value ?? task).trim();
-    if (!native || !effectiveModel || !(project || selection) || !submittedTask) return;
+    const blocked = !native ? '데스크톱 앱에서 실행해 주세요.' : !effectiveModel ? '작업 모델을 선택해 주세요.' : !(project || selection) ? '왼쪽에서 Agent 작업 폴더를 연결하거나 편집기 선택 영역을 지정해 주세요.' : !submittedTask ? '작업 명령을 입력해 주세요.' : '';
+    if (blocked) { setNotice(blocked); return; }
+    setNotice('');
     if (!controller.current && waiting.length === 0) setQueuePaused(false);
     setJobs(previous => [...previous, { id: crypto.randomUUID(), tabId: activeTaskTab, task: submittedTask, model: effectiveModel, cloud, project, targetFile, selection, mode, allowCommands, status: 'waiting' }]);
     setTask('');
@@ -453,14 +455,11 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <datalist id="coding-agent-file-list">{files.map(name => <option value={name} key={name} />)}</datalist>
         <button type="button" className="btn btn--ghost" disabled={busy || !project || !fileDraft.trim()} onClick={() => designate(fileDraft)}>파일 지정</button>
       </div>
-      <div className="coding-agent__options">
-        <label><input type="checkbox" checked={allowCommands} disabled={busy || mode !== 'edit' || Boolean(targetFile || selection)} onChange={event => setAllowCommands(event.target.checked)} /> 승인 후 명령 실행</label>
-      </div>
       <small>{mode !== 'edit' ? '읽기 전용: 파일 수정과 명령 실행 도구를 제공하지 않습니다.' : targetFile || selection ? '지정 범위 밖의 파일 수정과 셸 명령은 허용하지 않습니다.' : '파일을 지정하거나 Ctrl+L로 원문 영역을 가져와 작업 범위를 좁힐 수 있습니다.'}</small>
     </section>
     </div></details>
       <button type="button" className="btn btn--ghost" onClick={() => { setSettingsOpen(true); setModelOpen(true); requestAnimationFrame(() => document.getElementById('coding-agent-model')?.focus()); }}>작업 모델</button>
-      <button type="button" className="btn btn--ghost" aria-expanded={historyOpen} aria-controls="coding-agent-history" onClick={() => { setHistoryOpen(open => !open); setWorkPanel(value => ({ ...value, collapsed: false })); }}>히스토리 ({histories.length})</button>
+      <button type="button" className="btn btn--ghost" aria-expanded={historyOpen} aria-controls="coding-agent-history" onClick={() => setHistoryOpen(open => !open)}>히스토리 ({histories.length})</button>
       <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} onClick={() => { historyStarted.current = true; setSelectedHistory(undefined); setEvents([]); setRunInfo(undefined); setStats(undefined); setElapsed(0); setJobs([]); setTask(''); inputRef.current?.focus(); }}>새 작업</button>
       <button type="button" className="btn btn--ghost" aria-expanded={!workPanel.collapsed} aria-controls="coding-agent-work-panel" onClick={() => setWorkPanel(value => ({ ...value, collapsed: !value.collapsed }))}>작업내용 {workPanel.collapsed ? '펼치기' : '접기'}</button>
       <label className="coding-agent__panel-position">작업내용 위치 <select aria-label="작업내용 위치" value={workPanel.position} onChange={event => setWorkPanel(value => ({ ...value, position: event.target.value as 'left' | 'right' | 'bottom' }))}><option value="left">왼쪽</option><option value="right">오른쪽</option><option value="bottom">아래</option></select></label>
@@ -474,29 +473,6 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </section>
     <div id="coding-agent-work-panel" className="coding-agent__scroll" data-position={workPanel.position} data-collapsed={workPanel.collapsed} hidden={workPanel.collapsed}>
     <div className="coding-agent__actions coding-agent__panel-heading"><strong>작업내용</strong><button type="button" className="btn btn--ghost" onClick={() => setWorkPanel(value => ({ ...value, collapsed: true }))}>접기</button></div>
-    <section id="coding-agent-history" className="coding-agent__history" aria-label="Agent 히스토리" hidden={!historyOpen}>
-      <h2>Agent 히스토리</h2>
-      <p>실행한 지시와 결과를 자동 저장합니다. 이전 작업을 열어도 파일 수정이나 명령은 실행하지 않습니다.</p>
-      <input aria-label="히스토리 검색" placeholder="지시, 모델, 작업 범위 검색" value={historyQuery} onChange={event => setHistoryQuery(event.target.value)} />
-      <div className="coding-agent__history-list">
-      {histories.filter(item => `${item.task} ${item.model} ${item.scope}`.toLowerCase().includes(historyQuery.toLowerCase())).map(item => <article key={item.id}>
-        <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} aria-pressed={selectedHistory?.id === item.id} onClick={() => { historyStarted.current = true; setSelectedHistory(item); if (resultsRef.current) resultsRef.current.open = true; }}>
-          <strong>{item.task}</strong>
-          <small>{taskStatus[item.status]} · {item.model} · {item.mode === 'edit' ? '구현·수정' : item.mode === 'review' ? '검토' : '계획'} · {new Date(item.created).toLocaleString()}</small>
-          <small>{item.scope}</small>
-        </button>
-        <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} aria-label={`히스토리 삭제: ${item.task}`} onClick={() => {
-          if (!window.confirm('이 작업의 저장된 히스토리를 삭제할까요? 변경한 파일은 유지됩니다.')) return;
-          void deleteAgentHistory(item.id).then(() => {
-            setHistories(previous => previous.filter(record => record.id !== item.id));
-            if (selectedHistory?.id === item.id) setSelectedHistory(undefined);
-          }).catch(error => setHistoryNotice(`히스토리 삭제 실패: ${String(error)}`));
-        }}>삭제</button>
-      </article>)}
-      </div>
-      {!histories.length && <p>저장된 작업이 없습니다. Agent, Plan, 코드 분석을 실행하면 여기에 남습니다.</p>}
-    </section>
-    {historyNotice && <p role="status" className="coding-agent__notice-text">{historyNotice}</p>}
     {selectedHistory && <section className="coding-agent__history-selected" aria-label="저장된 작업">
       <strong>{selectedHistory.task}</strong>
       <p>{taskStatus[selectedHistory.status]} · {selectedHistory.model} · {selectedHistory.scope} · {new Date(selectedHistory.created).toLocaleString()}</p>
@@ -505,7 +481,6 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setSelectedHistory(undefined)}>현재 작업 보기</button>
     </section>}
     {!native && <p role="alert" className="coding-agent__notice">로컬 파일 수정과 명령 실행은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.</p>}
-    {notice && <p className="coding-agent__notice-text" aria-live="polite">{notice}</p>}
 
       {jobs.length > 0 && <section ref={submittedPanelRef} className="coding-agent__submitted" aria-label="제출한 작업">
         <div className="coding-agent__actions">
@@ -545,6 +520,16 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </details>
     </div>
     <div className="coding-agent__composer" data-dock={dock} role="region" aria-label="Agent 작업">
+    <section className="coding-agent__scope-card" data-scope={selection ? 'selection' : targetFile ? 'file' : project ? 'folder' : 'empty'} aria-label="실행 범위와 명령 설정">
+      <div className="coding-agent__scope-heading"><strong>{selection ? '선택 영역만 수정' : targetFile ? '지정 파일만 수정' : project ? '폴더 전체 작업' : '작업 폴더 미연결'}</strong><span>{mode === 'edit' ? '구현·수정' : '읽기 전용'}</span></div>
+      <div className="coding-agent__scope-path">{selection ? `${selection.name} · ${selection.startLine}~${selection.endLine}줄` : targetFile || project?.path || '왼쪽의 Agent 작업 폴더 열기로 폴더를 연결하세요.'}</div>
+      <small>{selection || targetFile ? '지정 범위만 편집합니다. 테스트·빌드는 폴더 전체 작업으로 전환하세요.' : '탐색기에서 파일을 여는 것만으로 실행 범위가 파일 하나로 바뀌지는 않습니다.'}</small>
+      {!targetFile && !selection && <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => { if (settingsRef.current) settingsRef.current.open = true; requestAnimationFrame(() => document.getElementById('coding-agent-file')?.focus()); }}>파일 하나만 지정…</button>}
+      {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('폴더 전체 작업으로 전환했습니다.'); }}>폴더 전체로 전환</button>}
+      <label className="coding-agent__command-toggle"><input type="checkbox" checked={allowCommands} disabled={busy || mode !== 'edit' || Boolean(targetFile || selection)} onChange={event => setAllowCommands(event.target.checked)} /> 승인 후 명령 실행 <strong>{mode !== 'edit' || targetFile || selection ? '현재 범위에서 사용 불가' : allowCommands ? '켜짐' : '꺼짐'}</strong></label>
+      <small>{mode !== 'edit' ? '계획·코드 분석에서는 파일 수정과 명령 실행을 하지 않습니다.' : targetFile || selection ? '파일·선택 영역 모드에서는 셸 명령을 요청하지 않습니다.' : allowCommands ? '모델이 테스트·빌드 명령을 요청하면 승인 카드가 표시됩니다.' : '꺼져 있으면 파일 편집만 수행하고 테스트·빌드 명령은 실행하지 않습니다.'}</small>
+    </section>
+    {notice && <p className="coding-agent__notice-text" role="status">{notice}</p>}
     <form className="coding-agent__command-form" onSubmit={event => { event.preventDefault(); void start(false); }}>
       <div className="coding-agent__task-heading">
         <label className="coding-agent__input-label" htmlFor="coding-agent-task">작업 명령</label>
@@ -578,6 +563,29 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <button className="btn btn--ghost" type="button" disabled={!task} onClick={() => { setTask(''); inputRef.current?.focus(); }}>지시 비우기</button>
         <span>{busy ? '작업 진행 중' : selection ? `선택 영역 · ${selection.name}` : project ? `작업 폴더 · ${project.path}` : '프로젝트 폴더 또는 편집기 선택 영역을 지정하세요.'}</span>
       </div>
+    <section id="coding-agent-history" className="coding-agent__history" aria-label="Agent 히스토리" hidden={!historyOpen}>
+      <h2>Agent 히스토리</h2>
+      <p>실행한 지시와 결과를 자동 저장합니다. 이전 작업을 열어도 파일 수정이나 명령은 실행하지 않습니다.</p>
+      <input aria-label="히스토리 검색" placeholder="지시, 모델, 작업 범위 검색" value={historyQuery} onChange={event => setHistoryQuery(event.target.value)} />
+      <div className="coding-agent__history-list">
+      {histories.filter(item => `${item.task} ${item.model} ${item.scope}`.toLowerCase().includes(historyQuery.toLowerCase())).map(item => <article key={item.id}>
+        <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} aria-pressed={selectedHistory?.id === item.id} onClick={() => { historyStarted.current = true; setSelectedHistory(item); setWorkPanel(value => ({ ...value, collapsed: false })); if (resultsRef.current) resultsRef.current.open = true; }}>
+          <strong>{item.task}</strong>
+          <small>{taskStatus[item.status]} · {item.model} · {item.mode === 'edit' ? '구현·수정' : item.mode === 'review' ? '검토' : '계획'} · {new Date(item.created).toLocaleString()}</small>
+          <small>{item.scope}</small>
+        </button>
+        <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} aria-label={`히스토리 삭제: ${item.task}`} onClick={() => {
+          if (!window.confirm('이 작업의 저장된 히스토리를 삭제할까요? 변경한 파일은 유지됩니다.')) return;
+          void deleteAgentHistory(item.id).then(() => {
+            setHistories(previous => previous.filter(record => record.id !== item.id));
+            if (selectedHistory?.id === item.id) setSelectedHistory(undefined);
+          }).catch(error => setHistoryNotice(`히스토리 삭제 실패: ${String(error)}`));
+        }}>삭제</button>
+      </article>)}
+      </div>
+      {!histories.length && <p>저장된 작업이 없습니다. Agent, Plan, 코드 분석을 실행하면 여기에 남습니다.</p>}
+    </section>
+    {historyNotice && <p role="status" className="coding-agent__notice-text">{historyNotice}</p>}
     </form>
     {pending && <section className="coding-agent__approval" aria-labelledby="coding-agent-approval-title" role="alert">
       <h2 id="coding-agent-approval-title">명령 실행 승인</h2>
