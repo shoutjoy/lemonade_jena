@@ -156,7 +156,7 @@ export function captureCloudConfig(role: CloudRole): CloudSnapshot | null {
 export async function requestCloudCompletion(
   snapshot: CloudSnapshot, messages: ChatMessage[], signal: AbortSignal,
   tools: Record<string, unknown>[] = [], onStats?: (stats: AgentStats) => void, allowIncomplete = false,
-  onDelta?: (content: string, reasoning: string) => void,
+  onDelta?: (content: string, reasoning: string) => void, requireTool = false,
 ): Promise<{ message: ChatMessage; finishReason: string }> {
   if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
   const profile = validateCloudSettings({ profiles: [snapshot.profile], roles: { chat: snapshot.profile.id, plan: 'local', agent: 'local' } }).profiles[0];
@@ -168,7 +168,7 @@ export async function requestCloudCompletion(
   }
   const body: Record<string, unknown> = { model: profile.model, messages, stream: Boolean(onDelta), ...(onDelta ? { stream_options: { include_usage: true } } : {}), temperature: profile.temperature,
     ...(profile.provider === 'openai' ? { max_completion_tokens: profile.maxOutputTokens } : { max_tokens: profile.maxOutputTokens }),
-    ...(tools.length ? { tools, tool_choice: 'auto' } : {}),
+    ...(tools.length ? { tools, tool_choice: requireTool ? 'required' : 'auto' } : {}),
     ...(profile.provider === 'exaone' ? { reasoning_effort: 'low', chat_template_kwargs: { preserve_thinking: false } } : {}),
   };
   const url = `${profile.baseUrl}/chat/completions`;

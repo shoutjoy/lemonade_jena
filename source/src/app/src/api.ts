@@ -3093,7 +3093,7 @@ class LemonadeAPI {
   async agentCompletion(
     model: string, messages: ChatMessage[], tools: Record<string, unknown>[], signal: AbortSignal,
     onStats?: (stats: AgentStats) => void,
-    onAdjustment?: (text: string) => void,
+    onAdjustment?: (text: string) => void, requireTool = false,
   ): Promise<{ message: ChatMessage; finishReason: string }> {
     const runtime = this.loadedModels.find(candidate => candidate.model_name.toLowerCase() === model.trim().toLowerCase());
     const configured = runtime ? await this.loadedModelContextSize(runtime) : null;
@@ -3103,14 +3103,22 @@ class LemonadeAPI {
     let output = Math.min(4096, Math.floor(context * 0.4));
     for (let attempt = 0; attempt < 3; attempt++) {
       if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
-      const fitted = fitAgentContext(messages, tools, context, output, ratio);
+      let fitted: ReturnType<typeof fitAgentContext>;
+      for (;;) {
+        try { fitted = fitAgentContext(messages, tools, context, output, ratio); break; }
+        catch (error) {
+          if (output <= 512) throw error;
+          output = Math.max(512, Math.floor(output / 2));
+          onAdjustment?.(`입력 공간 확보 · 출력 예산을 ${output.toLocaleString()}토큰으로 조절합니다.`);
+        }
+      }
       if (fitted.removed) onAdjustment?.(`응답 공간 ${output.toLocaleString()}토큰 확보 · 오래된 도구 기록 ${fitted.removed}개 축약`);
       const started = performance.now();
       let data: Record<string, any>;
       try {
         data = await this._json<Record<string, any>>('/api/v1/chat/completions', {
           method: 'POST', includeSessionHeaders: true, signal,
-          body: { model, messages: fitted.messages, tools, tool_choice: 'auto', stream: false, temperature: 0.2,
+          body: { model, messages: fitted.messages, tools, tool_choice: requireTool ? 'required' : 'auto', stream: false, temperature: 0.2,
             max_tokens: output, enable_thinking: false, think: false, chat_template_kwargs: { enable_thinking: false } },
         });
       } catch (error) {

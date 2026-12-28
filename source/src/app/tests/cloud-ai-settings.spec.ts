@@ -92,10 +92,11 @@ test('Agent exposes Plan directly with the configured cloud planning model', asy
   const dialog = await addGroq(page);
   await dialog.getByRole('button', { name: '설정 닫기', exact: true }).click();
   const agent = page.locator('.coding-agent');
-  const plan = agent.getByRole('button', { name: 'Plan · 계획', exact: true });
+  const plan = agent.getByRole('checkbox', { name: 'plan', exact: true });
   await expect(plan).toBeVisible();
   await plan.click();
-  await expect(plan).toHaveAttribute('aria-pressed', 'true');
+  await expect(plan).toBeChecked();
+  await agent.getByRole('checkbox', { name: 'agent', exact: true }).uncheck();
   await expect(agent.locator('.coding-agent__connection')).toContainText('Test Groq');
   await expect(agent.locator('.coding-agent__connection')).toContainText('65,536');
   await expect(agent.getByLabel('현재 작업 범위')).toContainText('읽기 전용 계획');

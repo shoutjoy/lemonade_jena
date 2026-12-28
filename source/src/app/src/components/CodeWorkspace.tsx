@@ -520,6 +520,14 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     return () => window.removeEventListener(OPEN_CODE_WORKSPACE, onOpen);
   }, [project, visible]);
   useEffect(() => {
+    const reveal = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail;
+      if (assistantTarget === 'agent' && detail?.projectId === project?.id && project) { setOpen(true); setExplorerOpen(true); }
+    };
+    window.addEventListener(PROJECT_FILES_CHANGED, reveal);
+    return () => window.removeEventListener(PROJECT_FILES_CHANGED, reveal);
+  }, [assistantTarget, project?.id]);
+  useEffect(() => {
     if (!open || !visible || !project) return;
     let active = true;
     let refreshing = false;

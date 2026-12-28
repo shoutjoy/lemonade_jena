@@ -9,6 +9,17 @@
     "edit"
   ],
   "appFeatures": [
+    "independent-agent-plan-checkboxes",
+    "optional-plan-before-agent",
+    "collapsible-agent-scope-settings",
+    "agent-verified-implementation",
+    "agent-stalled-work-recovery",
+    "agent-simple-create-file",
+    "agent-visible-run-errors",
+    "agent-per-action-approval",
+    "agent-partial-auto-approval",
+    "agent-latest-result-compaction",
+    "agent-generated-path-reveal",
     "agent-result-execution-dates",
     "collapsible-movable-agent-work-panel",
     "new-document-auto-live-input",
@@ -140,7 +151,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "E770DD77B32DB1A24F3CDF4CD69196C26E8CAD9540C7690BA10425A281F7EDA2"
+      "sha256": "FE3865ED683A7BE7B831EDEE39D53B8A767DA18B299DE7ACAF80E12216D821A7"
     },
     {
       "path": "bin\\lemonade-app.cmd",
@@ -500,7 +511,7 @@
     },
     {
       "path": "bridge\\LemonadeBridge.exe",
-      "sha256": "F354DD03D5BC97DDD6D7685B554F3D6332BAC7383E164D5EB9EC12F9D9E923A3"
+      "sha256": "6E35CFDE723AF8904147F82D8C38E5494A291945DC794333D58C144C3E533B9A"
     },
     {
       "path": "bridge\\native-host.json",

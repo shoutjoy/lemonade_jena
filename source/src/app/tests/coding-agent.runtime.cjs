@@ -6,14 +6,15 @@ const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 
 const source = fs.readFileSync(path.join(__dirname, '../src/features/agent/codingAgent.ts'), 'utf8');
-let replies, requests, files, events, approved, commands, commandExit, cloudRequests;
+let replies, requests, files, events, approved, commands, commandExit, cloudRequests, toolRequests;
 const cloudTransport = { async requestCloudCompletion(snapshot, messages, signal, tools, onStats) { cloudRequests.push(snapshot); return api.agentCompletion(snapshot.profile.model, messages, tools, signal, onStats); } };
 const tool = (name, args, id = 'call-1') => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const assistant = (calls, content = '') => ({ message: { role: 'assistant', content, ...(calls ? { tool_calls: calls } : {}) }, finishReason: calls ? 'tool_calls' : 'stop' });
 const host = {
   async invoke(name) { commands.push(name); return { stdout: commandExit ? '' : 'passed', stderr: commandExit ? 'test failed' : '', exitCode: commandExit, timedOut: false }; },
 };
-const api = { async agentCompletion(model, messages) {
+const api = { async agentCompletion(model, messages, tools, signal, onStats, onAdjustment, requireTool) {
+  toolRequests.push({ tools, requireTool });
   requests.push(structuredClone(messages));
   if (requests.length === 1) return assistant([tool('agent_capability_check', { challenge: messages[1].content })]);
   if (requests.length === 2) return assistant(null, 'receipt: ' + JSON.parse(messages.at(-1).content).receipt);
@@ -51,11 +52,14 @@ const selectionModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/tools/selectionAgent.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: selectionModule.exports, module: selectionModule, crypto: webcrypto, require: () => selectionApi });
+const budgetModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/features/agent/contextBudget.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: budgetModule.exports, module: budgetModule, TextEncoder });
 const moduleObject = { exports: {} };
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
   module: moduleObject, exports: moduleObject.exports, crypto: webcrypto, DOMException,
-  window: { __TAURI_INTERNALS__: {} },
+  window: { __TAURI_INTERNALS__: {}, dispatchEvent() {} }, Event, CustomEvent: class extends Event {},
   require(name) {
+    if (name === './contextBudget') return budgetModule.exports;
     if (name === '../../api') return { api };
     if (name.endsWith('/cloudAI/cloudAI')) return cloudTransport;
     if (name.endsWith('/projectWorkspace')) return project;
@@ -67,8 +71,8 @@ vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.Mo
     throw Error(name);
   },
 });
-const { runCodingAgent, probeAgentModel } = moduleObject.exports;
-function reset(next) { replies = next; requests = []; files = new Map([['app.js', 'old']]); events = []; approved = false; commands = []; commandExit = 0; cloudRequests = []; }
+const { runCodingAgent, runCodingWorkflow, probeAgentModel } = moduleObject.exports;
+function reset(next) { replies = next; requests = []; files = new Map([['app.js', 'old']]); events = []; approved = false; commands = []; commandExit = 0; cloudRequests = []; toolRequests = []; }
 function options(controller = new AbortController()) { return { model: 'local', project: { id: '1', path: '/selected' }, task: 'change app', signal: controller.signal, onEvent: event => events.push(event), approveCommand: async () => approved }; }
 
 (async () => {
@@ -85,8 +89,22 @@ function options(controller = new AbortController()) { return { model: 'local', 
   assert.equal(commands.length, 0, 'declined shell must never execute');
   assert.match(requests.at(-1).at(-1).content, /거절/);
 
-  reset([assistant([tool('write_project_files', { files: [{ name: 'app.js', content: 'bad', expectedContent: 'old' }] })]), assistant(null, 'cannot edit')]);
-  await runCodingAgent(options());
+  for (const decision of [false, true]) {
+    reset([
+      assistant([tool('read_project_file', { name: 'app.js' })]),
+      assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'approved edit' })]),
+      assistant(null, 'done'),
+    ]);
+    let asked = 0;
+    const action = () => runCodingAgent({ ...options(), approveChange: async description => { asked++; assert.match(description, /app.js/); return decision; } });
+    if (decision) await action();
+    else await assert.rejects(action(), /거절/);
+    assert.equal(asked, 1);
+    assert.equal(files.get('app.js'), decision ? 'approved edit' : 'old');
+  }
+
+  reset([assistant([tool('write_project_files', { files: [{ name: 'app.js', content: 'bad', expectedContent: 'old' }] })]), ...Array.from({ length: 3 }, () => assistant(null, 'cannot edit'))]);
+  await assert.rejects(runCodingAgent(options()), /실제 파일/);
   assert.equal(files.get('app.js'), 'old', 'unread files cannot be changed');
   assert.ok(events.some(event => event.kind === 'error'));
 
@@ -139,9 +157,9 @@ function options(controller = new AbortController()) { return { model: 'local', 
     assert.equal(commands.length, 0, `${mode} must not execute shell commands`);
   }
 
-  reset([assistant([tool('run_project_command', { command: 'node test.cjs' })]), assistant(null, 'not run')]);
+  reset([assistant([tool('run_project_command', { command: 'node test.cjs' })]), ...Array.from({ length: 3 }, () => assistant(null, 'not run'))]);
   approved = true;
-  await runCodingAgent({ ...options(), allowCommands: false });
+  await assert.rejects(runCodingAgent({ ...options(), allowCommands: false }), /실제 파일/);
   assert.equal(commands.length, 0);
 
   reset([assistant([tool('replace_selected_text', { replacement: 'edited selection' })]), assistant(null, 'review and save')]);
@@ -183,8 +201,97 @@ function options(controller = new AbortController()) { return { model: 'local', 
   assert.equal(commands.length, 0);
   assert.equal(cloudRequests.length, 3);
 
-  reset([assistant(null, 'I changed it')]);
-  await assert.rejects(runCodingAgent(options()), /실제 파일 작업은 수행되지/);
+  reset(Array.from({ length: 3 }, () => assistant(null, 'I changed it')));
+  await assert.rejects(runCodingAgent(options()), /실제 파일/);
+
+  reset([
+    assistant([tool('list_project_files', {})]),
+    assistant(null, 'All done'), assistant(null, 'All done'), assistant(null, 'All done'),
+  ]);
+  await assert.rejects(runCodingAgent(options()), /실제 파일/);
+  assert.equal(files.size, 1, 'listing files alone cannot count as implementation');
+
+  reset([
+    assistant(null, 'Here is code without a real tool'),
+    assistant([tool('create_project_file', { name: 'src/main.py', content: 'print(42)' })]),
+    assistant(null, 'saved source'),
+  ]);
+  await runCodingAgent({ ...options(), task: 'Python 앱을 만들어줘' });
+  assert.equal(files.get('src/main.py'), 'print(42)');
+  assert.equal(toolRequests[3].requireTool, true, 'recover premature final response with a required tool');
+  assert.equal(toolRequests.at(-1).requireTool, false, 'allow final summary after actual source is saved');
+
+  reset([
+    assistant([tool('create_project_file', { name: 'requirements.txt', content: 'reportlab' })]),
+    assistant([tool('run_project_command', { command: 'python --version' })]),
+    assistant([tool('list_project_files', {})]),
+    assistant([tool('list_project_files', {})]),
+    assistant([tool('create_project_file', { name: 'main.py', content: 'print(42)' })]),
+    assistant(null, 'source saved'),
+  ]);
+  approved = true;
+  await runCodingAgent({ ...options(), task: 'PDF 변환 tkinter 앱을 만들어줘' });
+  assert.equal(files.get('main.py'), 'print(42)');
+  assert.equal(toolRequests[6].requireTool, true);
+  assert.ok(toolRequests[6].tools.every(tool => /^(?:create_project_file|write_project_files|edit_project_file)$/.test(tool.function.name)), 'stop preparation loop by requiring implementation tools');
+
+  reset([
+    assistant([tool('create_project_file', { name: 'app.js', content: 'overwrite existing' })]),
+    ...Array.from({ length: 3 }, () => assistant(null, 'claimed done')),
+  ]);
+  await assert.rejects(runCodingAgent(options()), /실제 파일/);
+  assert.equal(files.get('app.js'), 'old', 'simplified create tool cannot overwrite an existing file');
+
+  reset([
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'old' })]),
+    ...Array.from({ length: 3 }, () => assistant(null, 'no-op claimed done')),
+  ]);
+  await assert.rejects(runCodingAgent(options()), /실제 파일/);
+
+
+  reset([assistant(null, 'PLAN_ONLY')]);
+  await runCodingWorkflow({ ...options(), mode: 'plan' });
+  assert.equal(files.get('app.js'), 'old');
+  assert.equal(requests.length, 3, 'plan only runs one phase');
+  assert.equal(commands.length, 0);
+
+  reset([
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'agent only' })]),
+    assistant(null, 'done'),
+  ]);
+  await runCodingWorkflow({ ...options(), mode: 'edit' });
+  assert.equal(files.get('app.js'), 'agent only');
+  assert.ok(!events.some(event => event.text.includes('plan 실행 중')));
+
+  reset([
+    assistant(null, 'PLAN_FOR_AGENT'),
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'planned edit' })]),
+    assistant(null, 'done'),
+  ]);
+  const originalCompletion = api.agentCompletion;
+  api.agentCompletion = async (...args) => {
+    const [, messages, tools] = args;
+    if (requests.length >= 3 && tools[0]?.function.name === 'agent_capability_check') {
+      requests.push(structuredClone(messages));
+      return messages.length === 2
+        ? assistant([tool('agent_capability_check', { challenge: messages[1].content })])
+        : assistant(null, 'receipt: ' + JSON.parse(messages.at(-1).content).receipt);
+    }
+    return originalCompletion(...args);
+  };
+  try {
+    await runCodingWorkflow({ ...options(), mode: 'edit', plan: { model: 'planner', cloud: null } });
+  } finally { api.agentCompletion = originalCompletion; }
+  assert.equal(files.get('app.js'), 'planned edit');
+  assert.ok(requests.some(messages => messages.some(message => message.role === 'user' && message.content.includes('PLAN_FOR_AGENT'))), 'implementation receives the plan');
+  assert.ok(toolRequests[2].tools.every(tool => !/write|edit|create|command/.test(tool.function.name)), 'plan has only read tools');
+
+  reset([new Error('planning failed')]);
+  await assert.rejects(runCodingWorkflow({ ...options(), mode: 'edit', plan: { model: 'planner', cloud: null } }), /planning failed/);
+  assert.equal(files.get('app.js'), 'old');
 
   reset([]);
   const abort = new AbortController(); abort.abort();

@@ -13,6 +13,15 @@ test('Agent shows folder scope and command permission without opening settings, 
   await expect(scope).toContainText('폴더 전체 작업');
   await expect(scope).toContainText('C:\\Agent Test Project');
   await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeVisible();
+  await scope.getByRole('button', { name: '실행 범위와 명령 설정 접기', exact: true }).click();
+  await expect(scope.getByRole('button', { name: '실행 범위와 명령 설정 펼치기', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeHidden();
+  await expect(scope.getByText('폴더 전체 작업', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeHidden();
+  await scope.getByRole('button', { name: '실행 범위와 명령 설정 펼치기', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeVisible();
   await page.keyboard.press('Control+Enter');
   await expect(agent.locator('.coding-agent__composer .coding-agent__notice-text')).toContainText('작업 명령을 입력');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:agent-file-target', { detail: { name: 'app.js', projectId: 'test-project' } })));
@@ -101,7 +110,7 @@ test('Agent, Plan and code analysis select providers and their models', async ({
   await expect(models.locator('option[value="cloud-new"]')).toHaveCount(1);
   await models.selectOption('cloud-new');
   await expect(page.locator('.coding-agent__connection')).toContainText('cloud-new');
-  await page.getByRole('button', { name: 'Plan · 계획', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'plan', exact: true }).click();
   await expect(provider).toHaveValue('local');
   await provider.selectOption('custom');
   await page.getByRole('button', { name: '코드 분석', exact: true }).click();
@@ -109,7 +118,7 @@ test('Agent, Plan and code analysis select providers and their models', async ({
   await expect(models).toHaveValue('cloud-new');
   await provider.selectOption('local');
   await expect(models).toHaveValue(model);
-  await page.getByRole('button', { name: 'Agent · 구현', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'agent', exact: true }).click();
   await expect(provider).toHaveValue('custom');
   const settings = await page.evaluate(() => JSON.parse(localStorage.getItem('jena_cloud_ai_settings_v1')!));
   expect(settings.roles).toEqual({ chat: 'local', plan: 'local', agent: 'custom-test' });
@@ -660,7 +669,7 @@ test('submitted commands clear the input, queue in order, support cancellation a
     const message = probe ? results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
       : { role: 'assistant', content: '', tool_calls: [call('agent_capability_check', { challenge: task })] }
       : results.length ? { role: 'assistant', content: task + ' 완료' }
-        : { role: 'assistant', content: '', tool_calls: [call('list_project_files', {})] };
+        : { role: 'assistant', content: '', tool_calls: [call('create_project_file', { name: `queue-${started.length}.js`, content: 'export const done = true;' })] };
     await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
   });
   await page.goto('/#/agent');
@@ -749,7 +758,7 @@ for (const outcome of ['stop', 'error']) {
       const message = probe ? results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
         : { role: 'assistant', content: '', tool_calls: [call('agent_capability_check', { challenge: task })] }
         : results.length ? { role: 'assistant', content: '다음 작업 완료' }
-          : { role: 'assistant', content: '', tool_calls: [call('list_project_files', {})] };
+          : { role: 'assistant', content: '', tool_calls: [call('create_project_file', { name: `queue-${started.length}.js`, content: 'export const done = true;' })] };
       await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
     });
     await page.goto('/#/agent');
@@ -790,6 +799,7 @@ test('Agent separates the full-width menu and task dock from the editor', async 
   expect(middle.y + middle.height).toBeLessThanOrEqual(bottom.y + 2);
   expect(Math.abs(bottom.x - frame.x)).toBeLessThan(2);
   expect(Math.abs(bottom.width - frame.width)).toBeLessThan(2);
+  await work.getByRole('button', { name: '작업 실행', exact: true }).scrollIntoViewIfNeeded();
   await expect(work.getByRole('button', { name: '작업 실행', exact: true })).toBeInViewport();
   await expect(work.getByRole('button', { name: '중지', exact: true })).toBeInViewport();
   await expect(menu.getByRole('textbox')).toHaveCount(0);
@@ -991,7 +1001,8 @@ test('Agent keeps settings below commands and collapses them at the bottom of si
     const button = (await toggle.boundingBox())!;
     expect(panel.y + panel.height - button.y - button.height).toBeLessThan(25);
     await expect(work.getByLabel('작업 명령', { exact: true })).toHaveValue('설정 위치를 바꿔도 이 명령은 유지');
-    await expect(work.getByRole('button', { name: '작업 실행', exact: true })).toBeInViewport();
+    await work.getByRole('button', { name: '작업 실행', exact: true }).scrollIntoViewIfNeeded();
+  await expect(work.getByRole('button', { name: '작업 실행', exact: true })).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath(`settings-footer-${side}.png`) });
     await page.getByRole('navigation', { name: 'Agent 메뉴' }).getByRole('button', { name: '작업 모델', exact: true }).click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -1070,4 +1081,176 @@ test('Chat and Agent keep independent folders, drafts, saves and restored select
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('scope-fixture')!).files)).toMatchObject({
     'chat-one': { 'app.js': 'chat-draft' }, 'chat-output': { 'analysis.R': 'x <- 1\n' }, 'agent-one': { 'app.js': 'agent-draft' },
   });
+});
+
+
+test('history command actions copy, edit without execution and retry while preserving the draft', async ({ page }, testInfo) => {
+  await nativeProject(page);
+  await mockModel(page);
+  const started: string[] = [];
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((message: any) => message.role === 'tool');
+    const probe = body.tools.some((tool: any) => tool.function.name === 'agent_capability_check');
+    const task = body.messages[1].content;
+    if (!probe && !results.length) started.push(task);
+    const message = probe ? results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', content: '', tool_calls: [{ id: 'history-actions-probe', type: 'function', function: { name: 'agent_capability_check', arguments: JSON.stringify({ challenge: task }) } }] }
+      : results.length ? { role: 'assistant', content: '작업 완료' }
+        : { role: 'assistant', content: '', tool_calls: [{ id: 'history-actions-list', type: 'function', function: { name: 'create_project_file', arguments: JSON.stringify({ name: `history-${started.length}.js`, content: 'export const done = true;' }) } }] };
+    await route.fulfill({ json: { choices: [{ message, finish_reason: 'tool_calls' in message ? 'tool_calls' : 'stop' }] } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  const input = page.getByLabel('작업 명령', { exact: true });
+  await input.fill('저장한 작업 명령');
+  await input.press('Control+Enter');
+  await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
+  await page.reload();
+  const history = page.getByRole('region', { name: 'Agent 히스토리', exact: true });
+  await expect(history).toBeVisible();
+  const actions = history.getByRole('group', { name: '작업 명령 동작: 저장한 작업 명령', exact: true });
+  await page.evaluate(() => {
+    const host = window as any, invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = (command: string, args: any) => {
+      if (command === 'plugin:clipboard-manager|write_text') { host.__copiedRequest = args.text; return Promise.resolve(); }
+      return invoke(command, args);
+    };
+  });
+  await actions.getByRole('button', { name: '복사', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__copiedRequest)).toBe('저장한 작업 명령');
+  await actions.getByRole('button', { name: '편집', exact: true }).click();
+  await expect(input).toHaveValue('저장한 작업 명령');
+  await expect(input).toBeFocused();
+  expect(started).toEqual(['저장한 작업 명령']);
+  await input.fill('편집 중인 새 명령');
+  await actions.getByRole('button', { name: '다시요청', exact: true }).click();
+  await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
+  expect(started).toEqual(['저장한 작업 명령', '저장한 작업 명령']);
+  await expect(input).toHaveValue('편집 중인 새 명령');
+  await page.screenshot({ path: testInfo.outputPath('history-command-actions.png') });
+});
+
+for (const permission of ['ask', 'partial', 'auto'] as const) {
+  test(`Agent permission ${permission} gates writes and commands and reveals nested generated files`, async ({ page }) => {
+    await nativeProject(page);
+    await page.addInitScript(() => {
+      const host = window as any;
+      const invoke = host.__TAURI_INTERNALS__.invoke;
+      host.__TAURI_INTERNALS__.invoke = async (name: string, args: any) => {
+        const result = await invoke(name, args);
+        if (name === 'run_project_command') host.__agentWrittenFiles['build/output.txt'] = 'command artifact';
+        return result;
+      };
+    });
+    await mockModel(page);
+    await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+      const body = route.request().postDataJSON();
+      const results = body.messages.filter((item: any) => item.role === 'tool');
+      const call = (name: string, args: unknown) => ({ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let message: any;
+      if (body.tools.some((item: any) => item.function.name === 'agent_capability_check')) {
+        message = results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+          : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] };
+      } else if (!results.length) message = { role: 'assistant', tool_calls: [call('write_project_files', { files: [{ name: 'src/generated/app.py', content: 'print(42)', expectedContent: null }] })] };
+      else if (results.length === 1) message = { role: 'assistant', tool_calls: [call('run_project_command', { command: 'Write-Output permission-test' })] };
+      else message = { role: 'assistant', content: '권한 방식 검증 완료' };
+      await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+    });
+    await page.goto('/#/agent');
+    const agent = page.locator('.coding-agent');
+    await agent.getByLabel('권한 승인 방식', { exact: true }).selectOption(permission);
+    await page.getByLabel('작업 명령', { exact: true }).fill('중첩 파일 생성 및 테스트');
+    await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
+    const approval = page.locator('.coding-agent__approval');
+    if (permission === 'ask') {
+      await expect(approval).toContainText('파일 편집 승인');
+      expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({});
+      await approval.getByRole('button', { name: '이 편집 승인', exact: true }).click();
+    }
+    const explorer = page.locator('#code-workspace-panel-agent');
+    await expect(explorer.getByRole('button', { name: /app.py/ })).toBeVisible();
+    if (permission !== 'auto') {
+      await expect(approval).toContainText('명령 실행 승인');
+      expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual([]);
+      await approval.getByRole('button', { name: '이 명령 실행', exact: true }).click();
+    }
+    await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
+    expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual(['Write-Output permission-test']);
+    expect(await page.evaluate(() => (window as any).__agentWrittenFiles['src/generated/app.py'])).toBe('print(42)');
+    await expect(explorer.getByRole('button', { name: /output.txt/ })).toBeVisible();
+    await expect(approval).toHaveCount(0);
+  });
+}
+
+for (const recover of [true, false]) {
+  test(`Agent rejects empty implementation and ${recover ? 'recovers into real source creation' : 'shows a visible failure'}`, async ({ page }, testInfo) => {
+    await nativeProject(page, { 'requirements.txt': 'reportlab' });
+    await mockModel(page);
+    let round = 0;
+    let implementationRequests = 0;
+    await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+      const body = route.request().postDataJSON();
+      const results = body.messages.filter((item: any) => item.role === 'tool');
+      const call = (name: string, args: unknown) => ({ id: 'recovery-call-' + round, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+      let message: any;
+      if (body.tools.some((item: any) => item.function.name === 'agent_capability_check')) {
+        message = results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+          : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] };
+      } else {
+        if (body.tool_choice === 'required') implementationRequests++;
+        if (recover && round === 0) message = { role: 'assistant', tool_calls: [call('read_project_file', { name: 'requirements.txt' })] };
+        else if (recover && round === 1) message = { role: 'assistant', content: '앱 구현 완료' };
+        else if (recover && round === 2) {
+          expect(body.tool_choice).toBe('required');
+          expect(body.tools.every((item: any) => ['create_project_file', 'write_project_files', 'edit_project_file'].includes(item.function.name))).toBe(true);
+          message = { role: 'assistant', tool_calls: [call('create_project_file', { name: 'src/main.py', content: 'print("created")' })] };
+        } else message = { role: 'assistant', content: '앱 구현 완료' };
+        round++;
+      }
+      await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+    });
+    await page.goto('/#/agent');
+    const agent = page.locator('.coding-agent');
+    await page.getByLabel('작업 명령', { exact: true }).fill('PDF 변환 앱을 만들어줘');
+    await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
+    await expect.poll(() => round).toBeGreaterThanOrEqual(3);
+    await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
+    if (recover) {
+      expect(await page.evaluate(() => (window as any).__agentWrittenFiles['src/main.py'])).toBe('print("created")');
+      await expect(page.locator('#code-workspace-panel-agent').getByRole('button', { name: /main.py/ })).toBeVisible();
+      await expect(agent.getByLabel('제출한 작업')).toContainText('완료');
+    } else {
+      expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({ 'requirements.txt': 'reportlab' });
+      await expect(agent.getByLabel('제출한 작업')).toContainText('오류');
+      await expect(agent.locator('.coding-agent__composer .coding-agent__notice-text').filter({ hasText: '실제 파일을 생성·수정하지 못했습니다' })).toBeVisible();
+      await expect(agent.locator('.coding-agent__results')).toHaveAttribute('open', '');
+    }
+    expect(implementationRequests).toBeGreaterThan(0);
+    await page.screenshot({ path: testInfo.outputPath(recover ? 'agent-source-recovery.png' : 'agent-visible-failure.png') });
+  });
+}
+
+test('agent and plan are independent checkboxes and an empty selection blocks execution', async ({ page }) => {
+  await nativeProject(page, { 'app.js': 'hello' });
+  await mockModel(page);
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent').getByRole('checkbox', { name: 'agent', exact: true });
+  const plan = page.locator('.coding-agent').getByRole('checkbox', { name: 'plan', exact: true });
+  await expect(agent).toBeChecked();
+  await expect(plan).not.toBeChecked();
+  await plan.check();
+  await expect(agent).toBeChecked();
+  await expect(plan).toBeChecked();
+  await expect(page.locator('.coding-agent__stage-summary')).toContainText('plan → agent');
+  await agent.uncheck();
+  await expect(plan).toBeChecked();
+  await expect(page.locator('.coding-agent__stage-summary')).toContainText('plan만 실행');
+  await plan.uncheck();
+  await page.getByLabel('작업 명령', { exact: true }).fill('파일을 확인해 줘');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.coding-agent__composer .coding-agent__notice-text')).toContainText('agent 또는 plan을 선택');
+  await agent.check();
+  await expect(plan).not.toBeChecked();
+  await expect(page.locator('.coding-agent__stage-summary')).toContainText('agent만 실행');
 });

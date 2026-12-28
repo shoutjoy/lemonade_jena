@@ -155,7 +155,7 @@
 .coding-agent__history p, .coding-agent__history-selected p { font-size: 12px; color: var(--text-secondary); }
 .coding-agent__history input { width: 100%; box-sizing: border-box; padding: 8px; margin-bottom: 8px; background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--border); border-radius: 7px; }
 .coding-agent__history-list { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow: auto; }
-.coding-agent__history-list article { display: flex; align-items: center; gap: 8px; }
+.coding-agent__history-list article { display: flex; flex-direction: column; align-items: stretch; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
 .coding-agent__history-list article > button:first-child { flex: 1; min-width: 0; text-align: left; display: block; height: auto; min-height: 70px; white-space: normal; }
 .coding-agent__history-list strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .coding-agent__history-list small { display: block; font-weight: 400; overflow-wrap: anywhere; }
@@ -253,15 +253,30 @@
   .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="bottom"]):has(.agent-terminal:not([hidden])):not(:has(> .code-workspace:not([hidden]))) { grid-template-areas: "menu" "results" "results" "terminal" "composer"; }
 }
 .coding-agent__scope-card { --scope-color: #3b82f6; border: 1px solid color-mix(in srgb, var(--scope-color) 55%, var(--border)); border-left: 4px solid var(--scope-color); background: color-mix(in srgb, var(--scope-color) 9%, var(--bg-primary, #111)); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; }
-.coding-agent__scope-heading, .coding-agent__scope-path, .coding-agent__scope-card > small { grid-column: 1 / -1; }
-.coding-agent__scope-card > .btn { grid-column: 2; grid-row: 4; padding: 4px 8px; font-size: 12px; }
+.coding-agent__scope-heading, .coding-agent__scope-path, .coding-agent__scope-settings > small { grid-column: 1 / -1; }
+.coding-agent__scope-settings { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; }
+.coding-agent__scope-settings[hidden] { display: none; }
+.coding-agent__scope-settings > .btn { grid-column: 2; grid-row: 4; padding: 4px 8px; font-size: 12px; }
 .coding-agent__scope-card[data-scope="file"] { --scope-color: #a78bfa; }
 .coding-agent__scope-card[data-scope="selection"] { --scope-color: #14b8a6; }
 .coding-agent__scope-card[data-scope="empty"] { --scope-color: #f59e0b; }
 .coding-agent__scope-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .coding-agent__scope-heading > span { border: 1px solid var(--scope-color); border-radius: 20px; padding: 2px 8px; font-size: 11px; }
+.coding-agent__scope-heading > strong { flex: 1; }
+.coding-agent__scope-toggle { padding: 4px 8px; font-size: 12px; }
 .coding-agent__scope-path { overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
 .coding-agent__scope-card small { color: var(--text-secondary); line-height: 1.6; }
 .coding-agent__command-toggle { grid-column: 1; grid-row: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 12px; cursor: pointer; }
 .coding-agent__command-toggle input { accent-color: #2563eb; width: 17px; height: 17px; }
 .coding-agent__command-toggle strong { font-size: 11px; }
+
+.coding-agent__history-actions { gap: 6px; }
+.coding-agent__history-actions .btn { padding: 6px 10px; }
+
+.coding-agent__permission-mode { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.coding-agent__permission-mode select { flex: 1; min-width: 0; max-width: 100%; }
+
+.coding-agent__stage { display: inline-flex; align-items: center; gap: 8px; }
+.coding-agent__stage:has(input:checked) { background: #2563eb; border-color: #2563eb; color: #fff; }
+.coding-agent__stage input { accent-color: #2563eb; }
+.coding-agent__stage-summary { display: block; margin: 8px 0; }

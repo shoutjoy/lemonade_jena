@@ -63,6 +63,10 @@ const { createCloudProfile, listCloudModels, requestCloudCompletion } = fixture.
     requests.length = 0;
     respond = () => ({ choices: [{ message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] });
     const result = await requestCloudCompletion(snapshot, [{ role: 'user', content: 'test' }], signal);
+    await requestCloudCompletion(snapshot, [{ role: 'user', content: 'test' }], signal, [{ type: 'function', function: { name: 'create_project_file' } }], undefined, false, undefined, true);
+    const requiredBody = desktop ? requests.at(-1).body : JSON.parse(requests.at(-1).body);
+    assert.equal(requiredBody.tool_choice, 'required');
+
     assert.equal(result.message.content, 'OK');
     assert.equal(requests[0].url, profile.baseUrl + '/chat/completions');
     const body = desktop ? requests[0].body : JSON.parse(requests[0].body);

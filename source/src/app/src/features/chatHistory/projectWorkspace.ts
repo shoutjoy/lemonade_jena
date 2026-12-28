@@ -72,7 +72,7 @@ export async function writeProjectFiles(project: Project, input: ProjectEdit[]) 
   if (files.some(file => isDocumentFile(file.name) && file.expectedContent !== null)) throw new Error('바이너리 문서는 새 파일 이름으로 저장하세요. 기존 문서 덮어쓰기는 지원하지 않습니다.');
   if (files.some(file => file.expectedContent !== null && typeof file.expectedContent !== 'string')) throw new Error('기존 파일 내용이 올바르지 않습니다.');
   await command<void>('write_project_files', { id: project.id, files });
-  window.dispatchEvent(new Event(PROJECT_FILES_CHANGED));
+  window.dispatchEvent(new CustomEvent(PROJECT_FILES_CHANGED, { detail: { projectId: project.id, paths: files.map(file => file.name) } }));
 }
 
 export async function saveFilesToProject(files: GeneratedFile[], scope: WorkspaceScope = 'agent'): Promise<string> {

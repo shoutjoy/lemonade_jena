@@ -9,6 +9,7 @@ interface ListingProps {
   disabled: boolean;
   visible: boolean;
   collapse: number;
+  revealPaths?: string[];
   onOpen: (path: string) => void;
   onError: (message: string) => void;
 }
@@ -73,6 +74,7 @@ function DirectoryListing(props: ListingProps) {
 function DirectoryFolder({ entry, ...props }: ListingProps & { entry: ProjectDirectoryEntry }) {
   const [expanded, setExpanded] = useState(false);
   useEffect(() => setExpanded(false), [props.collapse]);
+  useEffect(() => { if (props.revealPaths?.some(path => path.startsWith(entry.path + '/'))) setExpanded(true); }, [props.revealPaths, entry.path]);
   return <details className="code-workspace__folder" open={expanded} onToggle={event => {
     if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
   }}><summary data-copy-path={projectLocation(props.project.path, entry.path)} title={entry.path}>{entry.name}</summary><div>{expanded && <DirectoryListing {...props} directory={entry.path} visible={props.visible && expanded} />}</div></details>;
@@ -80,6 +82,17 @@ function DirectoryFolder({ entry, ...props }: ListingProps & { entry: ProjectDir
 
 export default function ProjectFileTree(props: Omit<ListingProps, 'directory' | 'collapse'>) {
   const [collapse, setCollapse] = useState(0);
+  const [revealPaths, setRevealPaths] = useState<string[]>([]);
+  useEffect(() => {
+    const reveal = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; paths: string[] }>).detail;
+      if (detail?.projectId !== props.project.id || !Array.isArray(detail.paths)) return;
+      setRevealPaths(detail.paths);
+      setExpanded(true);
+    };
+    window.addEventListener(PROJECT_FILES_CHANGED, reveal);
+    return () => window.removeEventListener(PROJECT_FILES_CHANGED, reveal);
+  }, [props.project.id]);
   const [expanded, setExpanded] = useState(true);
   const displayPath = props.project.path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '');
   const rootName = displayPath.split(/[\\/]/).pop() || displayPath;
@@ -90,7 +103,7 @@ export default function ProjectFileTree(props: Omit<ListingProps, 'directory' | 
         if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
       }}>
         <summary data-copy-path={props.project.path} title={displayPath}><strong>{rootName}</strong><small>{displayPath}</small></summary>
-        <div>{expanded && <DirectoryListing {...props} directory="" visible={props.visible && expanded} collapse={collapse} />}</div>
+        <div>{expanded && <DirectoryListing {...props} directory="" visible={props.visible && expanded} collapse={collapse} revealPaths={revealPaths} />}</div>
       </details>
     </nav>
   </>;
