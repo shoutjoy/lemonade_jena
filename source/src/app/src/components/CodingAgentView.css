@@ -170,6 +170,10 @@
 .coding-agent__add-task { padding: 2px 10px !important; font-size: 20px !important; line-height: 1.2 !important; }
 .coding-agent__task-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 7px; }
 .coding-agent__task-tabs .btn { flex-shrink: 0; white-space: nowrap; }
+.coding-agent__task-tab { display: flex; align-items: stretch; flex-shrink: 0; }
+.coding-agent__task-tab > [role="tab"] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.coding-agent__task-tab > .coding-agent__close-task { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding-inline: 7px; font-size: 16px; }
+.coding-agent__task-tab > .coding-agent__close-task:hover { color: var(--text-primary); background: var(--bg-secondary); }
 @media (min-width: 761px) {
   .coding-shell--agent:has(.coding-agent__composer[data-dock="left"]) { grid-template-columns: minmax(300px, 30%) minmax(0, 1fr) minmax(220px, 24%); grid-template-rows: auto minmax(0, 1fr); }
   .coding-shell--agent:has(.coding-agent__composer[data-dock="left"]) > .code-workspace { grid-column: 2; }
@@ -194,4 +198,57 @@
   .coding-shell--agent .coding-agent__composer:not([data-dock="bottom"]) .coding-agent__command-form { flex: 1; min-height: 0; overflow: auto; }
   .coding-shell--agent .coding-agent__composer:not([data-dock="bottom"]) .coding-agent__footer-settings { flex-shrink: 0; margin-top: auto; max-height: 60%; }
   .coding-shell--agent .coding-agent__composer:not([data-dock="bottom"]) .coding-agent__footer-settings-body { max-height: none; overflow: auto; }
+}
+
+.coding-agent__execution-date { display: block; font-size: 12px; font-weight: 400; color: var(--text-secondary); font-variant-numeric: tabular-nums; margin: 4px 0; }
+.coding-agent__panel-heading { justify-content: space-between; margin-bottom: 12px; }
+.coding-agent__panel-position { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.coding-agent__panel-position select { width: auto; margin: 0; padding: 6px; }
+.coding-shell--agent .coding-agent__scroll[hidden] { display: none; }
+@media (min-width: 761px) {
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="left"]):has(.coding-agent__scroll[data-position="left"]) { grid-template-areas: "menu menu menu" "composer results editor"; grid-template-columns: minmax(300px, 30%) var(--agent-results-width, minmax(220px, 24%)) var(--agent-editor-width, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="left"]):has(.coding-agent__scroll[data-position="right"]) { grid-template-areas: "menu menu menu" "composer editor results"; grid-template-columns: minmax(300px, 30%) var(--agent-editor-width, minmax(0, 1fr)) var(--agent-results-width, minmax(220px, 24%)); grid-template-rows: auto minmax(0, 1fr); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="left"]):has(.coding-agent__scroll[data-position="bottom"]) { grid-template-areas: "menu menu" "composer editor" "composer results"; grid-template-columns: minmax(300px, 30%) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) var(--agent-results-height, minmax(0, .6fr)); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="right"]):has(.coding-agent__scroll[data-position="left"]) { grid-template-areas: "menu menu menu" "results editor composer"; grid-template-columns: var(--agent-results-width, minmax(220px, 24%)) var(--agent-editor-width, minmax(0, 1fr)) minmax(300px, 30%); grid-template-rows: auto minmax(0, 1fr); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="right"]):has(.coding-agent__scroll[data-position="right"]) { grid-template-areas: "menu menu menu" "editor results composer"; grid-template-columns: var(--agent-editor-width, minmax(0, 1fr)) var(--agent-results-width, minmax(220px, 24%)) minmax(300px, 30%); grid-template-rows: auto minmax(0, 1fr); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="right"]):has(.coding-agent__scroll[data-position="bottom"]) { grid-template-areas: "menu menu" "editor composer" "results composer"; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); grid-template-rows: auto minmax(0, 1fr) var(--agent-results-height, minmax(0, .6fr)); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="left"]) { grid-template-areas: "menu menu" "results editor" "composer composer"; grid-template-columns: var(--agent-results-width, minmax(220px, 24%)) var(--agent-editor-width, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="right"]) { grid-template-areas: "menu menu" "editor results" "composer composer"; grid-template-columns: var(--agent-editor-width, minmax(0, 1fr)) var(--agent-results-width, minmax(220px, 24%)); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="bottom"]) { grid-template-areas: "menu" "editor" "results" "composer"; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) var(--agent-results-height, minmax(0, .6fr)) auto; }
+  .coding-shell--agent:has(.coding-agent__scroll[data-collapsed="true"]) { --agent-results-width: 0px; --agent-results-height: 0px; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__scroll[data-position]) .coding-agent__menu { grid-area: menu; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__scroll[data-position]) > .code-workspace { grid-area: editor; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__scroll[data-position]) .coding-agent__scroll { grid-area: results; border: 0; border-inline: 1px solid var(--border); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__scroll[data-position]) .coding-agent__composer[data-dock] { grid-area: composer; }
+}
+
+@media (min-width: 761px) {
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="left"]):has(.coding-agent__scroll[data-position="left"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu menu menu" "composer results editor" "terminal terminal terminal"; grid-template-rows: auto minmax(80px, 1fr) minmax(180px, 30vh); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="left"]):has(.coding-agent__scroll[data-position="right"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu menu menu" "composer editor results" "terminal terminal terminal"; grid-template-rows: auto minmax(80px, 1fr) minmax(180px, 30vh); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="left"]):has(.coding-agent__scroll[data-position="bottom"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu menu" "composer editor" "composer results" "terminal terminal"; grid-template-rows: auto minmax(80px, 1fr) var(--agent-results-height, minmax(0, .6fr)) minmax(180px, 30vh); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="right"]):has(.coding-agent__scroll[data-position="left"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu menu menu" "results editor composer" "terminal terminal terminal"; grid-template-rows: auto minmax(80px, 1fr) minmax(180px, 30vh); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="right"]):has(.coding-agent__scroll[data-position="right"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu menu menu" "editor results composer" "terminal terminal terminal"; grid-template-rows: auto minmax(80px, 1fr) minmax(180px, 30vh); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="right"]):has(.coding-agent__scroll[data-position="bottom"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu menu" "editor composer" "results composer" "terminal terminal"; grid-template-rows: auto minmax(80px, 1fr) var(--agent-results-height, minmax(0, .6fr)) minmax(180px, 30vh); }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="left"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu menu" "results editor" "terminal terminal" "composer composer"; grid-template-rows: auto minmax(80px, 1fr) minmax(180px, 30vh) auto; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="right"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu menu" "editor results" "terminal terminal" "composer composer"; grid-template-rows: auto minmax(80px, 1fr) minmax(180px, 30vh) auto; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="bottom"]):has(.agent-terminal:not([hidden])) { grid-template-areas: "menu" "editor" "results" "terminal" "composer"; grid-template-rows: auto minmax(80px, 1fr) var(--agent-results-height, minmax(0, .6fr)) minmax(180px, 30vh) auto; }
+.coding-shell--agent.coding-shell--agent:has(.coding-agent__scroll[data-position]) .agent-terminal { grid-area: terminal; }
+.coding-shell--agent:not(:has(> .code-workspace:not([hidden]))) .coding-agent__scroll { grid-area: results; }
+}
+@media (max-width: 760px) {
+.coding-shell--agent:has(.coding-agent__scroll[data-collapsed="true"]) { grid-template-rows: auto minmax(120px, 1fr) 0 auto; }
+.coding-shell--agent:has(.coding-agent__scroll[data-collapsed="true"]):has(.agent-terminal:not([hidden])) { grid-template-rows: auto minmax(60px, 1fr) 0 minmax(180px, 28vh) auto; }
+}
+
+@media (min-width: 761px) {
+.coding-shell--agent:not(:has(> .code-workspace:not([hidden]))):has(.coding-agent__scroll:not([hidden])) { --agent-editor-width: 0px; --agent-results-width: minmax(0, 1fr); }
+}
+
+@media (min-width: 761px) {
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="left"]):has(.coding-agent__scroll[data-position="bottom"]):not(:has(> .code-workspace:not([hidden]))) { grid-template-areas: "menu menu" "composer results" "composer results"; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="right"]):has(.coding-agent__scroll[data-position="bottom"]):not(:has(> .code-workspace:not([hidden]))) { grid-template-areas: "menu menu" "results composer" "results composer"; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="bottom"]):not(:has(> .code-workspace:not([hidden]))) { grid-template-areas: "menu" "results" "results" "composer"; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="left"]):has(.coding-agent__scroll[data-position="bottom"]):has(.agent-terminal:not([hidden])):not(:has(> .code-workspace:not([hidden]))) { grid-template-areas: "menu menu" "composer results" "composer results" "terminal terminal"; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="right"]):has(.coding-agent__scroll[data-position="bottom"]):has(.agent-terminal:not([hidden])):not(:has(> .code-workspace:not([hidden]))) { grid-template-areas: "menu menu" "results composer" "results composer" "terminal terminal"; }
+  .coding-shell--agent.coding-shell--agent:has(.coding-agent__composer[data-dock="bottom"]):has(.coding-agent__scroll[data-position="bottom"]):has(.agent-terminal:not([hidden])):not(:has(> .code-workspace:not([hidden]))) { grid-template-areas: "menu" "results" "results" "terminal" "composer"; }
 }

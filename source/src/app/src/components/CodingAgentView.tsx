@@ -17,11 +17,19 @@ import './CodingAgentView.css';
 type Props = { isVisible: boolean; currentModel: string | null; serverModels: ModelInfo[]; onBusyChange: (busy: boolean) => void };
 type QueuedTask = { tabId?: string; cloud: CloudSnapshot | null; id: string; task: string; model: string; project: Project | null; targetFile: string; selection?: CodeSelection; mode: AgentMode; allowCommands: boolean; status: 'waiting' | 'running' | 'done' | 'stopped' | 'error' | 'cancelled' };
 const taskStatus = { waiting: '대기', running: '실행 중', done: '완료', stopped: '중지', error: '오류', cancelled: '취소' };
+const formatExecutionDate = (value: number) => new Date(value).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+
 type PendingCommand = { projectPath?: string; command: string; resolve: (approved: boolean) => void };
 
 export default function CodingAgentView({ isVisible, currentModel, serverModels, onBusyChange }: Props) {
   const project = useProject();
   const native = Boolean(window.__TAURI_INTERNALS__);
+  const [workPanel, setWorkPanel] = useState(() => {
+    try { const saved = JSON.parse(localStorage.getItem('jena_agent_work_panel') || '{}'); return { position: ['left', 'right', 'bottom'].includes(saved.position) ? saved.position as 'left' | 'right' | 'bottom' : 'right' as const, collapsed: saved.collapsed === true }; } catch { return { position: 'right' as 'left' | 'right' | 'bottom', collapsed: false }; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('jena_agent_work_panel', JSON.stringify(workPanel)); } catch { /* Layout remains usable without storage. */ }
+  }, [workPanel]);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
   const [activeTerminal, setActiveTerminal] = useState('');
@@ -44,13 +52,25 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const [model, setModel] = useState('Qwen3.5-4B-GGUF');
   const [taskTabs, setTaskTabs] = useState([{ id: 'task-1', title: '작업 1', text: '' }]);
   const [activeTaskTab, setActiveTaskTab] = useState('task-1');
+  const taskTabNumber = useRef(1);
+  const createTaskTab = () => ({ id: crypto.randomUUID(), title: `작업 ${++taskTabNumber.current}`, text: '' });
   const task = taskTabs.find(tab => tab.id === activeTaskTab)?.text || '';
   const setTask: React.Dispatch<React.SetStateAction<string>> = value => setTaskTabs(tabs => tabs.map(tab => tab.id === activeTaskTab ? { ...tab, text: typeof value === 'function' ? value(tab.text) : value } : tab));
   const addTaskTab = () => {
-    const id = crypto.randomUUID();
-    setTaskTabs(tabs => [...tabs, { id, title: `작업 ${tabs.length + 1}`, text: '' }]);
-    setActiveTaskTab(id);
+    const tab = createTaskTab();
+    setTaskTabs(tabs => [...tabs, tab]);
+    setActiveTaskTab(tab.id);
     requestAnimationFrame(() => inputRef.current?.focus());
+  };
+  const closeTaskTab = (id: string) => {
+    const index = taskTabs.findIndex(tab => tab.id === id);
+    if (index < 0) return;
+    const remaining = taskTabs.filter(tab => tab.id !== id);
+    if (!remaining.length) remaining.push(createTaskTab());
+    const nextId = activeTaskTab === id ? remaining[Math.min(index, remaining.length - 1)].id : activeTaskTab;
+    setTaskTabs(remaining);
+    setActiveTaskTab(nextId);
+    requestAnimationFrame(() => document.getElementById(`coding-task-tab-${nextId}`)?.focus());
   };
   const [dock, setDock] = useState<'bottom' | 'left' | 'right'>(() => {
     try { const saved = localStorage.getItem('jena_agent_task_dock'); return saved === 'left' || saved === 'right' ? saved : 'bottom'; } catch { return 'bottom'; }
@@ -97,7 +117,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     return () => { active = false; };
   }, []);
   const persistHistory = (record: AgentHistory) => {
-    const snapshot = { ...record, events: record.events.map(({ kind, text, name, before, after }) => ({ kind, text, name, before, after })) };
+    const snapshot = { ...record, events: record.events.map(({ kind, text, name, before, after, timestamp }) => ({ kind, text, name, before, after, timestamp })) };
     if (mounted.current) setHistories(previous => [snapshot, ...previous.filter(item => item.id !== snapshot.id)].sort((a, b) => b.created - a.created));
     void saveAgentHistory(snapshot).then(() => {
       if (mounted.current) setHistoryNotice('자동 저장됨 · 이 PC에 보관됩니다.');
@@ -151,7 +171,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const effectiveModel = cloud?.profile.model || model;
   const [allowCommands, setAllowCommands] = useState(true);
   const [notice, setNotice] = useState('');
-  const [runInfo, setRunInfo] = useState<{ model: string; scope: string; task: string }>();
+  const [runInfo, setRunInfo] = useState<{ model: string; scope: string; task: string; created: number }>();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const settingsRef = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -169,6 +189,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const candidates = useMemo(() => serverModels.filter(item => capabilityFromModelInfo(item) === 'chat' && (item.downloaded === true || item.id === currentModel || item.id === model)), [serverModels, currentModel, model]);
   const choices = [...new Set([model, currentModel || '', ...candidates.map(item => item.id)].filter(Boolean))];
   const shownEvents = selectedHistory?.events || events;
+  const executionDate = selectedHistory?.created ?? runInfo?.created;
   const changes = shownEvents.filter(event => event.kind === 'change');
   const canRun = native && Boolean(effectiveModel && (project || selection) && task.trim());
   const waiting = jobs.filter(job => job.status === 'waiting');
@@ -233,7 +254,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
 
   const append = (event: AgentEvent) => {
     if (mounted.current) {
-      setEvents(previous => [...previous, event]);
+      setEvents(previous => [...previous, { ...event, timestamp: event.timestamp ?? Date.now() }]);
       if (event.selection) setSelection(event.selection);
     }
   };
@@ -259,6 +280,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     const scope = runSelection ? `${runSelection.name} ${runSelection.startLine}~${runSelection.endLine}줄` : runTarget || runProject?.path || '';
     const record: AgentHistory | undefined = job ? { id: job.id, task: submittedTask, model: runModel, scope, mode: runMode, created: Date.now(), updated: Date.now(), status: 'running', events: [] } : undefined;
     const recordEvent = (event: AgentEvent) => {
+      event = { ...event, timestamp: event.timestamp ?? Date.now() };
       append(event);
       if (record) { record.events.push(event); record.updated = Date.now(); persistHistory(record); }
     };
@@ -272,7 +294,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       historyStarted.current = true;
       setSelectedHistory(undefined);
       recordEvent({ kind: 'status', name: '작업 명령', text: submittedTask });
-      setRunInfo({ model: runModel, task: submittedTask, scope });
+      setRunInfo({ model: runModel, task: submittedTask, scope, created: record!.created });
       if (resultsRef.current) resultsRef.current.open = true;
     }
     const updateStats = (value: AgentStats) => {
@@ -376,7 +398,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   };
   const exportLog = () => {
     const info = selectedHistory || runInfo;
-    const text = `# 코딩 에이전트 작업 기록\n\n모델: ${info?.model || model}\n\n범위: ${info?.scope || ''}\n\n## 작업 지시\n\n${info?.task || task}\n\n${shownEvents.map(event => `## ${event.kind}${event.name ? ` · ${event.name}` : ''}\n\n${event.text}\n${event.kind === 'change' ? `\n변경 전:\n\n${event.before ?? ''}\n\n변경 후:\n\n${event.after ?? ''}\n` : ''}`).join('\n')}`;
+    const text = `# 코딩 에이전트 작업 기록\n\n실행 일시: ${executionDate ? formatExecutionDate(executionDate) : '기록 없음'}\n\n모델: ${info?.model || model}\n\n범위: ${info?.scope || ''}\n\n## 작업 지시\n\n${info?.task || task}\n\n${shownEvents.map(event => `## ${event.kind}${event.timestamp ? ` · ${formatExecutionDate(event.timestamp)}` : ''}${event.name ? ` · ${event.name}` : ''}\n\n${event.text}\n${event.kind === 'change' ? `\n변경 전:\n\n${event.before ?? ''}\n\n변경 후:\n\n${event.after ?? ''}\n` : ''}`).join('\n')}`;
     void saveDownload('coding-agent-log.md', new TextEncoder().encode(text)).then(setNotice).catch(error => setNotice(String(error)));
   };
 
@@ -438,8 +460,10 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </section>
     </div></details>
       <button type="button" className="btn btn--ghost" onClick={() => { setSettingsOpen(true); setModelOpen(true); requestAnimationFrame(() => document.getElementById('coding-agent-model')?.focus()); }}>작업 모델</button>
-      <button type="button" className="btn btn--ghost" aria-expanded={historyOpen} aria-controls="coding-agent-history" onClick={() => setHistoryOpen(open => !open)}>히스토리 ({histories.length})</button>
+      <button type="button" className="btn btn--ghost" aria-expanded={historyOpen} aria-controls="coding-agent-history" onClick={() => { setHistoryOpen(open => !open); setWorkPanel(value => ({ ...value, collapsed: false })); }}>히스토리 ({histories.length})</button>
       <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} onClick={() => { historyStarted.current = true; setSelectedHistory(undefined); setEvents([]); setRunInfo(undefined); setStats(undefined); setElapsed(0); setJobs([]); setTask(''); inputRef.current?.focus(); }}>새 작업</button>
+      <button type="button" className="btn btn--ghost" aria-expanded={!workPanel.collapsed} aria-controls="coding-agent-work-panel" onClick={() => setWorkPanel(value => ({ ...value, collapsed: !value.collapsed }))}>작업내용 {workPanel.collapsed ? '펼치기' : '접기'}</button>
+      <label className="coding-agent__panel-position">작업내용 위치 <select aria-label="작업내용 위치" value={workPanel.position} onChange={event => setWorkPanel(value => ({ ...value, position: event.target.value as 'left' | 'right' | 'bottom' }))}><option value="left">왼쪽</option><option value="right">오른쪽</option><option value="bottom">아래</option></select></label>
     </nav>
     <section id="agent-terminal" className="agent-terminal" hidden={!terminalOpen} aria-label="Agent 터미널">
       <div className="agent-terminal__toolbar">
@@ -448,7 +472,8 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       </div>
       {terminalTabs.map(tab => <AgentTerminal key={tab.id} tab={tab} visible={terminalOpen && isVisible && activeTerminal === tab.id} onClose={() => closeTerminal(tab.id)} />)}
     </section>
-    <div className="coding-agent__scroll">
+    <div id="coding-agent-work-panel" className="coding-agent__scroll" data-position={workPanel.position} data-collapsed={workPanel.collapsed} hidden={workPanel.collapsed}>
+    <div className="coding-agent__actions coding-agent__panel-heading"><strong>작업내용</strong><button type="button" className="btn btn--ghost" onClick={() => setWorkPanel(value => ({ ...value, collapsed: true }))}>접기</button></div>
     <section id="coding-agent-history" className="coding-agent__history" aria-label="Agent 히스토리" hidden={!historyOpen}>
       <h2>Agent 히스토리</h2>
       <p>실행한 지시와 결과를 자동 저장합니다. 이전 작업을 열어도 파일 수정이나 명령은 실행하지 않습니다.</p>
@@ -501,7 +526,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
           </article>)}
         </div>
       </section>}
-    <details ref={resultsRef} className="coding-agent__results" open={selectedHistory ? true : undefined}><summary>작업 결과 · 기록 {shownEvents.length}개 · 변경 {changes.length}개</summary>
+    <details ref={resultsRef} className="coding-agent__results" open={selectedHistory ? true : undefined}><summary>작업 결과 · 기록 {shownEvents.length}개 · 변경 {changes.length}개{executionDate && <time className="coding-agent__execution-date" dateTime={new Date(executionDate).toISOString()}>실행 · {formatExecutionDate(executionDate)}</time>}</summary>
     <section className="coding-agent__timeline" aria-labelledby="coding-agent-timeline-title">
       <h2 id="coding-agent-timeline-title">작업 기록</h2>
       <div className="coding-agent__actions">
@@ -511,7 +536,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       </div>
       {shownEvents.length === 0 && <p className="coding-agent__empty">모델 검사, 파일 탐색, 수정, 실행 결과가 여기에 표시됩니다.</p>}
       <ol aria-live="polite" aria-relevant="additions">
-        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details><summary>{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><WrappedPre>{event.text}</WrappedPre></details></li>)}
+        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details><summary>{(event.timestamp ?? selectedHistory?.created) && <time className="coding-agent__execution-date" dateTime={new Date(event.timestamp ?? selectedHistory!.created).toISOString()}>{event.timestamp ? '' : '작업 시작 · '}{formatExecutionDate(event.timestamp ?? selectedHistory!.created)}</time>}{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><WrappedPre>{event.text}</WrappedPre></details></li>)}
       </ol>
     </section>
     {changes.length > 0 && <section className="coding-agent__changes" aria-labelledby="coding-agent-changes-title"><h2 id="coding-agent-changes-title">파일 변경 확인</h2>
@@ -526,12 +551,16 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <button type="button" className="btn btn--ghost coding-agent__add-task" aria-label="새 작업 명령 추가" title="새 작업 명령 탭 추가" onClick={addTaskTab}>+</button>
       </div>
       <div className="coding-agent__task-tabs" role="tablist" aria-label="작업 명령 탭">
-        {taskTabs.map((tab, index) => <button key={tab.id} id={`coding-task-tab-${tab.id}`} type="button" role="tab" aria-selected={activeTaskTab === tab.id} aria-controls="coding-agent-command-panel" tabIndex={activeTaskTab === tab.id ? 0 : -1} className="btn btn--ghost" onClick={() => setActiveTaskTab(tab.id)} onKeyDown={event => {
+        {taskTabs.map((tab, index) => <div key={tab.id} className="coding-agent__task-tab" role="presentation">
+          <button id={`coding-task-tab-${tab.id}`} type="button" role="tab" aria-selected={activeTaskTab === tab.id} aria-controls="coding-agent-command-panel" tabIndex={activeTaskTab === tab.id ? 0 : -1} className="btn btn--ghost" onClick={() => setActiveTaskTab(tab.id)} onKeyDown={event => {
+          if (event.key === 'Delete') { event.preventDefault(); closeTaskTab(tab.id); return; }
           const next = event.key === 'ArrowRight' ? (index + 1) % taskTabs.length : event.key === 'ArrowLeft' ? (index + taskTabs.length - 1) % taskTabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? taskTabs.length - 1 : -1;
           if (next < 0) return;
           event.preventDefault(); setActiveTaskTab(taskTabs[next].id);
           requestAnimationFrame(() => document.getElementById(`coding-task-tab-${taskTabs[next].id}`)?.focus());
-        }}>{tab.title}{tab.text.trim() ? ' •' : ''}{jobs.some(job => job.tabId === tab.id && job.status === 'running') ? ' · 실행 중' : jobs.some(job => job.tabId === tab.id && job.status === 'waiting') ? ' · 대기' : ''}</button>)}
+        }}>{tab.title}{tab.text.trim() ? ' •' : ''}{jobs.some(job => job.tabId === tab.id && job.status === 'running') ? ' · 실행 중' : jobs.some(job => job.tabId === tab.id && job.status === 'waiting') ? ' · 대기' : ''}</button>
+          <button type="button" className="btn btn--ghost coding-agent__close-task" aria-label={`${tab.title} 탭 닫기`} title={`${tab.title} 탭 닫기 · 제출한 작업은 계속 유지됩니다`} onClick={() => closeTaskTab(tab.id)}>×</button>
+        </div>)}
       </div>
       <div id="coding-agent-command-panel" role="tabpanel" aria-labelledby={`coding-task-tab-${activeTaskTab}`} className={`coding-agent__command${busy ? ' coding-agent__command--busy' : ''}`} aria-busy={busy}>
       <textarea id="coding-agent-task" ref={inputRef} value={task} onChange={event => setTask(event.target.value)} placeholder={busy ? "다음 작업을 입력하고 Ctrl+Enter로 대기열에 추가하세요." : "예: 지정한 파일의 오류를 수정해줘. Ctrl+Enter로 실행합니다."} rows={3} />

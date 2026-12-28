@@ -867,6 +867,38 @@ test('Agent history treats an interrupted run as stopped without resuming comman
   expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual([]);
 });
 
+test('Agent closes task tabs while preserving neighboring drafts and a usable last tab', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  await page.goto('/#/agent');
+  const work = page.getByRole('region', { name: 'Agent 작업', exact: true });
+  const input = work.getByLabel('작업 명령', { exact: true });
+  const tabs = work.getByRole('tablist', { name: '작업 명령 탭' });
+  for (let number = 1; number <= 3; number++) {
+    if (number > 1) await work.getByRole('button', { name: '새 작업 명령 추가', exact: true }).click();
+    await input.fill(`draft ${number}`);
+  }
+  await tabs.getByRole('button', { name: '작업 2 탭 닫기', exact: true }).click();
+  await expect(input).toHaveValue('draft 3');
+  await expect(tabs.getByRole('tab')).toHaveCount(2);
+  await tabs.getByRole('button', { name: '작업 3 탭 닫기', exact: true }).click();
+  await expect(tabs.getByRole('tab')).toBeFocused();
+  await expect(input).toHaveValue('draft 1');
+  await work.getByRole('button', { name: '새 작업 명령 추가', exact: true }).click();
+  await expect(tabs.getByRole('tab', { name: '작업 4', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await tabs.getByRole('tab').first().click();
+  await tabs.getByRole('tab').first().press('Delete');
+  await expect(tabs.getByRole('tab')).toBeFocused();
+  await expect(input).toHaveValue('');
+  await input.fill('last draft');
+  await tabs.getByRole('button', { name: '작업 4 탭 닫기', exact: true }).click();
+  await expect(tabs.getByRole('tab')).toHaveCount(1);
+  await expect(tabs.getByRole('tab', { name: '작업 5', exact: true })).toBeFocused();
+  await expect(input).toHaveValue('');
+  await input.fill('ready for another task');
+  await expect(input).toHaveValue('ready for another task');
+});
+
 test('Agent docks task commands on each side and keeps six independent tabs', async ({ page }, testInfo) => {
   await nativeProject(page, { 'src/main.ts': 'export {}' });
   await mockModel(page);

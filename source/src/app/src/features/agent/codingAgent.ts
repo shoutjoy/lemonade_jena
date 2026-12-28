@@ -6,7 +6,7 @@ import { codeSelectionPrompt, selectionText, type CodeSelection } from '../chatH
 import { validateFiles } from '../chatHistory/generatedFiles';
 import { listProjectFiles, readProjectFile, writeProjectFiles, type Project, type ProjectEdit } from '../chatHistory/projectWorkspace';
 
-export type AgentEvent = { kind: 'status' | 'message' | 'tool' | 'change' | 'error'; text: string; name?: string; before?: string; after?: string; selection?: CodeSelection; undoSelection?: CodeSelection };
+export type AgentEvent = { timestamp?: number; kind: 'status' | 'message' | 'tool' | 'change' | 'error'; text: string; name?: string; before?: string; after?: string; selection?: CodeSelection; undoSelection?: CodeSelection };
 export type AgentMode = 'edit' | 'review' | 'plan';
 type Call = NonNullable<ChatMessage['tool_calls']>[number];
 type Options = { cloud?: CloudSnapshot | null; onStats?: (stats: AgentStats) => void; model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };

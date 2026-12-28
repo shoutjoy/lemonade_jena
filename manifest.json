@@ -9,6 +9,8 @@
     "edit"
   ],
   "appFeatures": [
+    "agent-result-execution-dates",
+    "collapsible-movable-agent-work-panel",
     "new-document-auto-live-input",
     "persistent-document-code-word-wrap",
     "per-answer-external-document-insert",
@@ -51,6 +53,7 @@
     "project-and-home-terminal-tabs",
     "collapsible-agent-footer-settings",
     "agent-task-tabs",
+    "closable-agent-task-tabs",
     "movable-agent-task-dock",
     "editor-changed-line-shading",
     "indexeddb-editor-original-baseline",
@@ -137,7 +140,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "921C49E550E55D71C194CFF448D6B8849B96830288F53B9893B24EB4FFAB74F4"
+      "sha256": "BF42E6740999E154AD15E7169A205595AEC4FEF6D8652C45BA9F76560C161C2D"
     },
     {
       "path": "bin\\lemonade-app.cmd",
@@ -497,7 +500,7 @@
     },
     {
       "path": "bridge\\LemonadeBridge.exe",
-      "sha256": "C5AAF3E7FC62CB0E39059CE98F30A00430F6F09714C43CBEC5FCC518362C9BE7"
+      "sha256": "8D9AF607E42BE1560275925B696AB02A3A5A5366EA05835BBD9A74A0F7A64B35"
     },
     {
       "path": "bridge\\native-host.json",

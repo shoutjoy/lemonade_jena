@@ -38,7 +38,7 @@ export function saveAgentHistory(record: AgentHistory): Promise<void> {
   const snapshot: AgentHistory = {
     id: record.id, task: record.task, model: record.model, scope: record.scope, mode: record.mode,
     created: record.created, updated: record.updated, status: record.status, stats: record.stats && { ...record.stats },
-    events: record.events.map(({ kind, text, name, before, after }) => ({ kind, text, name, before, after })),
+    events: record.events.map(({ kind, text, name, before, after, timestamp }) => ({ kind, text, name, before, after, timestamp })),
   };
   return mutate(store => { store.put(snapshot); });
 }
