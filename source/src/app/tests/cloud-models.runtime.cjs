@@ -75,5 +75,7 @@ const { createCloudProfile, listCloudModels, requestCloudCompletion } = fixture.
   context.window.__TAURI_INTERNALS__ = undefined;
   context.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: 'invalid test-only-key' } }) });
   await assert.rejects(listCloudModels(snapshot, signal), error => error.message.includes('401') && !error.message.includes(snapshot.apiKey));
+  context.fetch = async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { role: 'assistant', content: 'partial' }, finish_reason: 'length' }] }) });
+  await assert.rejects(requestCloudCompletion(snapshot, [{ role: 'user', content: 'create a file' }], signal), error => error.name === 'AgentOutputLimitError');
   console.log('Cloud model discovery and completion transport passed (browser + desktop).');
 })().catch(error => { console.error(error); process.exitCode = 1; });

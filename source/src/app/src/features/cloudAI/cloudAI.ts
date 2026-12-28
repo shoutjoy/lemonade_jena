@@ -191,7 +191,11 @@ export async function requestCloudCompletion(
   }
   const choice = data.choices?.[0];
   if (!choice?.message || choice.message.role !== 'assistant') throw new Error(`${profile.name}: 올바른 assistant 응답을 받지 못했습니다.`);
-  if (!['stop', 'tool_calls'].includes(choice.finish_reason) && !(allowIncomplete && !choice.message.tool_calls?.length && choice.finish_reason === 'length')) throw new Error(`${profile.name}: 응답이 완료되지 않았습니다 (${choice.finish_reason || 'unknown'}). 출력 한도를 늘리거나 입력을 줄이세요.`);
+  if (!['stop', 'tool_calls'].includes(choice.finish_reason) && !(allowIncomplete && !choice.message.tool_calls?.length && choice.finish_reason === 'length')) {
+    const error = new Error(`${profile.name}: 응답이 완료되지 않았습니다 (${choice.finish_reason || 'unknown'}). 출력 한도를 늘리거나 입력을 줄이세요.`);
+    if (choice.finish_reason === 'length') error.name = 'AgentOutputLimitError';
+    throw error;
+  }
   if (!choice.message.tool_calls?.length && (typeof choice.message.content !== 'string' || !choice.message.content.trim())) throw new Error(`${profile.name}: 최종 답변이 비어 있습니다. 추론용 출력 한도를 늘리거나 모델 설정을 확인하세요.`);
   const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
   const output = count(data.usage?.completion_tokens);

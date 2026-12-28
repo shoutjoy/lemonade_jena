@@ -233,7 +233,7 @@ function options(controller = new AbortController()) { return { model: 'local', 
   await runCodingAgent({ ...options(), task: 'PDF 변환 tkinter 앱을 만들어줘' });
   assert.equal(files.get('main.py'), 'print(42)');
   assert.equal(toolRequests[6].requireTool, true);
-  assert.ok(toolRequests[6].tools.every(tool => /^(?:create_project_file|write_project_files|edit_project_file)$/.test(tool.function.name)), 'stop preparation loop by requiring implementation tools');
+  assert.ok(toolRequests[6].tools.every(tool => /^(?:create_project_file|append_project_file|write_project_files|edit_project_file)$/.test(tool.function.name)), 'stop preparation loop by requiring implementation tools');
 
   reset([
     assistant([tool('create_project_file', { name: 'app.js', content: 'overwrite existing' })]),
@@ -249,6 +249,74 @@ function options(controller = new AbortController()) { return { model: 'local', 
   ]);
   await assert.rejects(runCodingAgent(options()), /실제 파일/);
 
+
+  reset([
+    assistant([{ id: 'malformed', type: 'function', function: { name: 'create_project_file', arguments: '{invalid json' } }]),
+    assistant([tool('create_project_file', { name: 'recovered.py', content: 'print(42)' })]),
+    assistant(null, 'saved'),
+  ]);
+  await runCodingAgent({ ...options(), task: 'Python 파일 생성' });
+  assert.equal(files.get('recovered.py'), 'print(42)');
+  assert.ok(events.some(event => event.kind === 'error' && event.text.includes('JSON')));
+
+  const truncated = new Error('output was truncated'); truncated.name = 'AgentOutputLimitError';
+  reset([
+    truncated,
+    assistant([tool('create_project_file', { name: 'chunks/main.py', content: 'def main():\n' })]),
+    assistant([tool('append_project_file', { name: 'chunks/main.py', content: '    print(42)\n' })]),
+    assistant([tool('append_project_file', { name: 'chunks/main.py', content: '\nmain()\n' })]),
+    assistant(null, 'saved'),
+  ]);
+  await runCodingAgent({ ...options(), task: 'Python 앱을 만들어줘' });
+  assert.equal(files.get('chunks/main.py'), 'def main():\n    print(42)\n\nmain()\n');
+  assert.equal(events.filter(event => event.kind === 'change').length, 3);
+  assert.ok(requests.some(messages => messages.some(message => message.role === 'user' && String(message.content).includes('NONE of its tool calls ran'))));
+
+  reset([
+    assistant([tool('append_project_file', { name: 'app.js', content: 'unsafe append' })]),
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('append_project_file', { name: 'app.js', content: '\nverified append' })]),
+    assistant(null, 'saved'),
+  ]);
+  await runCodingAgent(options());
+  assert.equal(files.get('app.js'), 'old\nverified append');
+  assert.ok(events.some(event => event.kind === 'error' && event.text.includes('먼저 읽거나 생성')));
+
+  reset([
+    assistant([tool('create_project_file', { name: 'app.R', content: 'shiny::runApp()' })]),
+    assistant(null, 'saved'),
+  ]);
+  await runCodingAgent({ ...options(), task: 'R Shiny 앱 생성' });
+  assert.equal(files.get('app.R'), 'shiny::runApp()');
+
+  reset([
+    assistant([tool('create_project_file', { name: 'duplicate.py', content: 'print(42)' }), tool('write_project_files', { files: [{ name: 'duplicate.py', content: 'print(42)', expectedContent: null }] }, 'duplicate')]),
+    assistant(null, 'saved'),
+  ]);
+  let writeApprovals = 0;
+  await runCodingAgent({ ...options(), task: 'Python 파일 생성', approveChange: async () => { writeApprovals++; return true; } });
+  assert.equal(files.get('duplicate.py'), 'print(42)');
+  assert.equal(writeApprovals, 1, 'identical duplicate creation does not repeat an approved write');
+  assert.equal(events.filter(event => event.kind === 'change').length, 1);
+  assert.equal(events.filter(event => event.kind === 'error').length, 0);
+
+  reset(Array.from({ length: 4 }, () => assistant([tool('create_project_file', { name: 'not-written.py', content: 'print(42)' })])));
+  const realWriter = project.writeProjectFiles;
+  project.writeProjectFiles = async () => {};
+  try { await assert.rejects(runCodingAgent(options()), /연속 4회/); }
+  finally { project.writeProjectFiles = realWriter; }
+  assert.equal(files.has('not-written.py'), false);
+  assert.equal(events.filter(event => event.kind === 'change').length, 0, 'a successful host response without disk contents is not a saved file');
+
+  reset([assistant([tool('append_project_file', { name: 'app.js', content: 'forbidden' })]), assistant(null, 'analysis only')]);
+  await runCodingAgent({ ...options(), mode: 'plan' });
+  assert.equal(files.get('app.js'), 'old', 'plan never exposes append writes');
+
+  const refusedTruncation = new Error('output truncated before refusal'); refusedTruncation.name = 'AgentOutputLimitError';
+  reset([refusedTruncation, assistant([tool('create_project_file', { name: 'declined.py', content: 'print(42)' })]), assistant(null, 'user declined')]);
+  await assert.rejects(runCodingAgent({ ...options(), task: '앱 생성', approveChange: async () => false }), /거절/);
+  assert.equal(files.has('declined.py'), false);
+  assert.equal(toolRequests.at(-1).requireTool, false, 'a refused write stops forced creation after length recovery');
 
   reset([assistant(null, 'PLAN_ONLY')]);
   await runCodingWorkflow({ ...options(), mode: 'plan' });

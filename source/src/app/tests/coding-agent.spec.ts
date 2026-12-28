@@ -1203,7 +1203,7 @@ for (const recover of [true, false]) {
         else if (recover && round === 1) message = { role: 'assistant', content: '앱 구현 완료' };
         else if (recover && round === 2) {
           expect(body.tool_choice).toBe('required');
-          expect(body.tools.every((item: any) => ['create_project_file', 'write_project_files', 'edit_project_file'].includes(item.function.name))).toBe(true);
+          expect(body.tools.every((item: any) => ['create_project_file', 'append_project_file', 'write_project_files', 'edit_project_file'].includes(item.function.name))).toBe(true);
           message = { role: 'assistant', tool_calls: [call('create_project_file', { name: 'src/main.py', content: 'print("created")' })] };
         } else message = { role: 'assistant', content: '앱 구현 완료' };
         round++;
@@ -1253,4 +1253,38 @@ test('agent and plan are independent checkboxes and an empty selection blocks ex
   await agent.check();
   await expect(plan).not.toBeChecked();
   await expect(page.locator('.coding-agent__stage-summary')).toContainText('agent만 실행');
+});
+
+test('Agent recovers from truncated creation and saves subsequent chunks', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  let writes = 0;
+  let truncated = 0;
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((item: any) => item.role === 'tool');
+    const probe = body.tools.some((item: any) => item.function.name === 'agent_capability_check');
+    const call = (name: string, args: unknown) => ({ id: `chunk-${writes}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    let message: any;
+    let finish = 'tool_calls';
+    if (probe) message = results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] };
+    else if (!body.messages.some((item: any) => String(item.content).includes('NONE of its tool calls ran'))) {
+      truncated++;
+      message = { role: 'assistant', tool_calls: [{ id: 'partial', type: 'function', function: { name: 'create_project_file', arguments: '{"name":"src/main.py","content":"incomplete' } }] };
+      finish = 'length';
+    } else if (writes++ === 0) message = { role: 'assistant', tool_calls: [call('create_project_file', { name: 'src/main.py', content: 'def main():\n' })] };
+    else if (writes === 2) message = { role: 'assistant', tool_calls: [call('append_project_file', { name: 'src/main.py', content: '    print(42)\n\nmain()\n' })] };
+    else message = { role: 'assistant', content: '저장 완료' };
+    if (!message.tool_calls && finish !== 'length') finish = 'stop';
+    await route.fulfill({ json: { choices: [{ message, finish_reason: finish }] } });
+  });
+  await page.goto('/#/agent');
+  await page.getByLabel('작업 명령', { exact: true }).fill('Python 앱을 만들어줘');
+  await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
+  const agent = page.locator('.coding-agent');
+  await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
+  expect(truncated).toBeGreaterThan(0);
+  expect(await page.evaluate(() => (window as any).__agentWrittenFiles['src/main.py'])).toBe('def main():\n    print(42)\n\nmain()\n');
+  await expect(agent.locator('.coding-agent__timeline')).toContainText('작은 파일 조각');
 });

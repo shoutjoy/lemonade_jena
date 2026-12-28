@@ -3101,6 +3101,7 @@ class LemonadeAPI {
     let ratio = this._agentPromptRatios.get(model) || 1;
     const ceiling = Math.min(16384, Math.floor(context * 0.65));
     let output = Math.min(4096, Math.floor(context * 0.4));
+    let truncatedBudget = 0;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
       let fitted: ReturnType<typeof fitAgentContext>;
@@ -3111,6 +3112,11 @@ class LemonadeAPI {
           output = Math.max(512, Math.floor(output / 2));
           onAdjustment?.(`입력 공간 확보 · 출력 예산을 ${output.toLocaleString()}토큰으로 조절합니다.`);
         }
+      }
+      if (truncatedBudget && output <= truncatedBudget) {
+        const error = new Error('모델 응답이 잘려 도구를 실행하지 않았습니다. 현재 컨텍스트에서는 더 큰 출력을 확보할 수 없어 파일을 작게 나눠 생성해야 합니다.');
+        error.name = 'AgentOutputLimitError';
+        throw error;
       }
       if (fitted.removed) onAdjustment?.(`응답 공간 ${output.toLocaleString()}토큰 확보 · 오래된 도구 기록 ${fitted.removed}개 축약`);
       const started = performance.now();
@@ -3153,11 +3159,16 @@ class LemonadeAPI {
         this._agentPromptRatios.set(model, ratio);
       }
       if (choice.finish_reason === 'length' && attempt < 2 && output < ceiling) {
+        truncatedBudget = output;
         output = Math.min(ceiling, output * 2);
         onAdjustment?.(`응답 길이 제한 감지 · 출력 한도를 ${output.toLocaleString()}토큰으로 늘려 재요청합니다.`);
         continue;
       }
-      if (!['stop', 'tool_calls'].includes(choice.finish_reason)) throw new Error(`모델 응답이 완료되지 않았습니다 (${choice.finish_reason}). 컨텍스트 자동 조절 후에도 응답이 잘려 도구를 실행하지 않았습니다. 작업을 나누거나 모델 컨텍스트를 늘리세요.`);
+      if (!['stop', 'tool_calls'].includes(choice.finish_reason)) {
+        const error = new Error(`모델 응답이 완료되지 않았습니다 (${choice.finish_reason}). 컨텍스트 자동 조절 후에도 응답이 잘려 도구를 실행하지 않았습니다. 작업을 나누거나 모델 컨텍스트를 늘리세요.`);
+        if (choice.finish_reason === 'length') error.name = 'AgentOutputLimitError';
+        throw error;
+      }
       return { message: choice.message, finishReason: choice.finish_reason };
     }
     throw new Error('모델 응답 재시도 한도에 도달했습니다.');

@@ -9,6 +9,9 @@
     "edit"
   ],
   "appFeatures": [
+    "agent-chunked-file-creation",
+    "agent-truncated-output-recovery",
+    "agent-readback-verification",
     "independent-agent-plan-checkboxes",
     "optional-plan-before-agent",
     "collapsible-agent-scope-settings",
@@ -151,7 +154,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "FE3865ED683A7BE7B831EDEE39D53B8A767DA18B299DE7ACAF80E12216D821A7"
+      "sha256": "8D87526C00DB55FF56EC8B8BCD8D0A337134CBEAF7F4C502654D8604EA2ABC05"
     },
     {
       "path": "bin\\lemonade-app.cmd",
@@ -511,7 +514,7 @@
     },
     {
       "path": "bridge\\LemonadeBridge.exe",
-      "sha256": "6E35CFDE723AF8904147F82D8C38E5494A291945DC794333D58C144C3E533B9A"
+      "sha256": "D1F6A8A2AAAA2DECC61041F9145E625097EA4C6AA1004126040AA4EE829236A0"
     },
     {
       "path": "bridge\\native-host.json",

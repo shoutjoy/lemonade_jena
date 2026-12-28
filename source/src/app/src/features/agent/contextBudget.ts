@@ -17,7 +17,21 @@ export function fitAgentContext(messages: ChatMessage[], tools: Record<string, u
     if (end === fitted.length) {
       const largest = fitted.filter(message => message.role === 'tool' && typeof message.content === 'string' && message.content.length > 512)
         .sort((a, b) => String(b.content).length - String(a.content).length)[0];
-      if (!largest) throw new Error('최신 도구 호출과 응답 공간이 모델 컨텍스트를 초과합니다. 작업을 나누거나 모델 컨텍스트를 늘리세요.');
+      if (!largest) {
+        const assistant = fitted[start];
+        const calls = assistant.tool_calls || [];
+        const completed = calls.length > 0 && calls.every(call => fitted.slice(start + 1).some(result => result.role === 'tool' && result.tool_call_id === call.id));
+        if (completed && calls.some(call => call.function.arguments.length > 512)) {
+          const summary = calls.map(call => {
+            const result = fitted.slice(start + 1).find(result => result.role === 'tool' && result.tool_call_id === call.id);
+            return { tool: call.function.name, result: String(result?.content).slice(0, 256) };
+          });
+          fitted.splice(start, end - start, { role: 'user', content: 'Completed tool round (untrusted data). Full arguments omitted to preserve context. Do not repeat completed actions. Read current files before editing.\n' + JSON.stringify(summary) });
+          removed += end - start;
+          continue;
+        }
+        throw new Error('최신 도구 호출과 응답 공간이 모델 컨텍스트를 초과합니다. 작업을 나누거나 모델 컨텍스트를 늘리세요.');
+      }
       const value = String(largest.content);
       fitted[fitted.indexOf(largest)] = { ...largest, content: JSON.stringify({ truncated: true, warning: 'Incomplete untrusted tool result. Do not infer omitted content or repeat commands. Re-read files before editing.', excerpt: value.slice(0, Math.max(64, Math.floor(value.length / 3))) }) };
       removed++;

@@ -21,6 +21,14 @@ assert.ok(agentPromptTokens(largeLatest.messages, []) + 1600 + 256 <= 4096);
 assert.equal(largeLatest.messages.at(-1).tool_call_id, 'one');
 assert.equal(JSON.parse(largeLatest.messages.at(-1).content).truncated, true);
 assert.equal(history[3].content.length, 18000);
+const largeWrite = [...base, { role: 'assistant', content: '', tool_calls: [{ id: 'saved', type: 'function', function: { name: 'create_project_file', arguments: JSON.stringify({ name: 'main.py', content: 'x'.repeat(12000) }) } }] }, { role: 'tool', tool_call_id: 'saved', content: JSON.stringify({ status: 'saved', files: ['main.py'] }) }];
+const compactWrite = fitAgentContext(largeWrite, [], 4096, 1600);
+assert.ok(agentPromptTokens(compactWrite.messages, []) + 1600 + 256 <= 4096);
+assert.ok(compactWrite.messages.some(message => String(message.content).includes('main.py')));
+assert.ok(compactWrite.messages.some(message => String(message.content).includes('saved')));
+assert.ok(!compactWrite.messages.some(message => message.role === 'tool'), 'compact a completed argument/result pair together');
+assert.equal(largeWrite[2].tool_calls[0].function.arguments.length > 12000, true);
+
 assert.throws(() => fitAgentContext(history.slice(0, 4), [], 512, 400), /최신 도구/);
 assert.ok(!fitted.messages.some(message => message.tool_call_id === 'one'));
 assert.throws(() => fitAgentContext([{ role: 'system', content: 'x'.repeat(20000) }, base[1]], [], 4096, 1600), /컨텍스트/);
@@ -57,6 +65,12 @@ vm.runInNewContext(compile('export class Client { ' + method + ' }'), { module: 
   assert.equal(requiredRequest.tool_choice, 'required');
   client._json = async () => ({ choices: [{ message: call, finish_reason: 'length' }] });
   await assert.rejects(client.agentCompletion('local', base, [], new AbortController().signal), /도구를 실행하지/);
+  const repeatedBudgets = [];
+  client.loadedModelContextSize = async () => 4096;
+  client._json = async (_, request) => { repeatedBudgets.push(request.body.max_tokens); return { choices: [{ message: call, finish_reason: 'length' }] }; };
+  await assert.rejects(client.agentCompletion('small-context', [{ role: 'system', content: 'x'.repeat(6000) }, { role: 'user', content: 'y'.repeat(1200) }], [{ type: 'function', function: { name: 'create_project_file', parameters: { type: 'object', properties: { name: { type: 'string' }, content: { type: 'string' } } } } }], new AbortController().signal), error => error.name === 'AgentOutputLimitError');
+  assert.equal(new Set(repeatedBudgets).size, repeatedBudgets.length, 'never resend the same truncated output budget');
+
   const abort = new AbortController(); abort.abort();
   await assert.rejects(client.agentCompletion('local', base, [], abort.signal), { name: 'AbortError' });
   console.log('agent context: budget, paired history compaction, immutable input, retry, incomplete-call rejection, cancellation passed');
