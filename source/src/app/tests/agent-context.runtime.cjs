@@ -102,6 +102,15 @@ vm.runInNewContext(compile('export class Client { ' + method + ' }'), {
   await assert.rejects(readClient.agentCompletion('local', impossibleRead, [], new AbortController().signal), error => error.name === 'AgentLatestReadContextError' && /온전히 전달할 공간/.test(error.message));
   assert.equal(readRequests.length, 0, 'never ask the model to edit an incomplete latest read that cannot fit even with minimum output');
 
+  const capped = new fixture.exports.Client();
+  capped.loadedModels = [{ model_name: 'local' }];
+  capped.loadedModelContextSize = async () => 65536;
+  let cappedBody;
+  capped._json = async (_, request) => { cappedBody = request.body; return { choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }] }; };
+  await capped.agentCompletion('local', history, [], new AbortController().signal, undefined, undefined, false, undefined, 8192);
+  assert.equal(cappedBody.max_tokens, Math.floor(8192 * 0.4), 'explicit context limits output even if runtime is larger');
+  assert.ok(agentPromptTokens(cappedBody.messages, []) + cappedBody.max_tokens + 256 <= 8192);
+
   const heartbeatNotices = [];
   client.loadedModelContextSize = async () => 8192;
   client._json = async () => {

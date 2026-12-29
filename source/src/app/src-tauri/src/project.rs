@@ -636,7 +636,14 @@ pub(crate) struct CommandResult {
     cancelled: bool,
 }
 
-async fn command_output(mut stream: impl tokio::io::AsyncRead + Unpin) -> String {
+type CommandObserver = std::sync::Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+#[cfg(test)]
+async fn command_output(stream: impl tokio::io::AsyncRead + Unpin) -> String {
+    command_output_observed(stream, "stdout", None).await
+}
+
+async fn command_output_observed(mut stream: impl tokio::io::AsyncRead + Unpin, kind: &str, observer: Option<CommandObserver>) -> String {
     use tokio::io::AsyncReadExt;
     let mut output = Vec::new();
     let mut buffer = [0; 8192];
@@ -648,6 +655,9 @@ async fn command_output(mut stream: impl tokio::io::AsyncRead + Unpin) -> String
                 let keep = count.min((64 * 1024usize).saturating_sub(output.len()));
                 output.extend_from_slice(&buffer[..keep]);
                 truncated |= keep < count;
+                if keep > 0 {
+                    if let Some(observer) = &observer { observer(kind, &String::from_utf8_lossy(&output)); }
+                }
             }
             Err(e) => {
                 output.extend_from_slice(format!("\n[output read error: {e}]").as_bytes());
@@ -659,6 +669,7 @@ async fn command_output(mut stream: impl tokio::io::AsyncRead + Unpin) -> String
     if truncated {
         output.push_str("\n[output truncated at 64 KiB]");
     }
+    if let Some(observer) = &observer { observer(kind, &output); }
     output
 }
 
@@ -689,11 +700,12 @@ async fn stop_command(child: &mut tokio::process::Child) {
     let _ = child.wait().await;
 }
 
-async fn execute_command(
+async fn execute_command_observed(
     root: &Path,
     command: &str,
     timeout: std::time::Duration,
     cancel: std::sync::Arc<tokio::sync::Notify>,
+    observer: Option<CommandObserver>,
 ) -> Result<CommandResult, String> {
     if command.trim().is_empty() || command.len() > 8192 || command.contains('\0') {
         return Err("명령은 비어 있지 않은 8KB 이하 문자열이어야 합니다.".into());
@@ -724,8 +736,8 @@ async fn execute_command(
         .kill_on_drop(true)
         .spawn()
         .map_err(error)?;
-    let mut stdout = tokio::spawn(command_output(child.stdout.take().ok_or("stdout unavailable")?));
-    let mut stderr = tokio::spawn(command_output(child.stderr.take().ok_or("stderr unavailable")?));
+    let mut stdout = tokio::spawn(command_output_observed(child.stdout.take().ok_or("stdout unavailable")?, "stdout", observer.clone()));
+    let mut stderr = tokio::spawn(command_output_observed(child.stderr.take().ok_or("stderr unavailable")?, "stderr", observer));
     let deadline = tokio::time::Instant::now() + timeout;
     let status = tokio::select! {
         result = tokio::time::timeout_at(deadline, child.wait()) => Some(result),
@@ -767,13 +779,21 @@ async fn execute_command(
     Ok(CommandResult { stdout: stdout_text, stderr: stderr_text, exit_code, timed_out, cancelled })
 }
 
+#[cfg(test)]
+async fn execute_command(root: &Path, command: &str, timeout: std::time::Duration, cancel: std::sync::Arc<tokio::sync::Notify>) -> Result<CommandResult, String> {
+    execute_command_observed(root, command, timeout, cancel, None).await
+}
+
 #[tauri::command]
 pub(crate) async fn run_project_command(
     state: tauri::State<'_, Projects>,
     id: String,
     command: String,
     run_id: String,
+    on_output: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
 ) -> Result<CommandResult, String> {
+    let on_output = on_output.map(|id| id.channel_on::<_, serde_json::Value>(webview));
     let root = root(&state, &id)?;
     if run_id.is_empty() || run_id.len() > 128 {
         return Err("실행 ID가 올바르지 않습니다.".into());
@@ -786,7 +806,10 @@ pub(crate) async fn run_project_command(
         }
         running.insert(run_id.clone(), cancel.clone());
     }
-    let result = execute_command(&root, &command, std::time::Duration::from_secs(60), cancel).await;
+    let observer: Option<CommandObserver> = on_output.map(|channel| std::sync::Arc::new(move |kind: &str, text: &str| {
+        let _ = channel.send(serde_json::json!({ "stream": kind, "text": text }));
+    }) as CommandObserver);
+    let result = execute_command_observed(&root, &command, std::time::Duration::from_secs(60), cancel, observer).await;
     state.1.lock().map_err(error)?.remove(&run_id);
     result
 }
@@ -805,6 +828,37 @@ pub(crate) fn cancel_project_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn command_streams_output_before_process_exit() {
+        let dir = test_directory("streaming-command");
+        let ready = std::sync::Arc::new(tokio::sync::Notify::new());
+        let output = std::sync::Arc::new(Mutex::new(String::new()));
+        let observer: CommandObserver = {
+            let ready = ready.clone();
+            let output = output.clone();
+            std::sync::Arc::new(move |kind, text| {
+                if kind == "stdout" && text.contains("first-marker") {
+                    *output.lock().unwrap() = text.to_string();
+                    ready.notify_one();
+                }
+            })
+        };
+        #[cfg(windows)]
+        let command = "Write-Output first-marker; Start-Sleep -Seconds 2; Write-Output last-marker";
+        #[cfg(not(windows))]
+        let command = "echo first-marker; sleep 2; echo last-marker";
+        let root = dir.clone();
+        let running = tokio::spawn(async move {
+            execute_command_observed(&root, command, std::time::Duration::from_secs(10), Default::default(), Some(observer)).await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), ready.notified()).await.unwrap();
+        assert!(!running.is_finished());
+        assert!(!output.lock().unwrap().contains("last-marker"));
+        let result = running.await.unwrap().unwrap();
+        assert_eq!(result.exit_code, Some(0));
+        assert!(result.stdout.contains("last-marker"));
+        remove_test_directory(dir);
+    }
     #[tokio::test]
     async fn command_execution_uses_selected_directory_and_captures_failures() {
         let dir = test_directory("commands");

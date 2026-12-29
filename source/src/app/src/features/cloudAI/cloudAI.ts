@@ -1,3 +1,4 @@
+import { createAgentStream, type AgentStreamUpdate } from '../agent/streaming';
 import type { AgentStats, ChatMessage } from '../../api';
 import { agentPromptTokens } from '../agent/contextBudget';
 
@@ -156,7 +157,7 @@ export function captureCloudConfig(role: CloudRole): CloudSnapshot | null {
 export async function requestCloudCompletion(
   snapshot: CloudSnapshot, messages: ChatMessage[], signal: AbortSignal,
   tools: Record<string, unknown>[] = [], onStats?: (stats: AgentStats) => void, allowIncomplete = false,
-  onDelta?: (content: string, reasoning: string) => void, requireTool = false,
+  onDelta?: (content: string, reasoning: string) => void, requireTool = false, onAgentStream?: (update: AgentStreamUpdate) => void,
 ): Promise<{ message: ChatMessage; finishReason: string }> {
   if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
   const profile = validateCloudSettings({ profiles: [snapshot.profile], roles: { chat: snapshot.profile.id, plan: 'local', agent: 'local' } }).profiles[0];
@@ -166,7 +167,8 @@ export async function requestCloudCompletion(
   if (estimatedInput + profile.maxOutputTokens + Math.max(256, Math.ceil(profile.contextTokens * 0.05)) > profile.contextTokens) {
     throw new Error(`${profile.name}: 입력과 출력 예산이 설정한 컨텍스트를 초과합니다. Cloud AI setting에서 컨텍스트를 늘리거나 출력 한도·입력 자료를 줄이세요. 대화 내용은 자동으로 생략하지 않았습니다.`);
   }
-  const body: Record<string, unknown> = { model: profile.model, messages, stream: Boolean(onDelta), ...(onDelta ? { stream_options: { include_usage: true } } : {}), temperature: profile.temperature,
+  const streaming = Boolean(onDelta || onAgentStream);
+  const body: Record<string, unknown> = { model: profile.model, messages, stream: streaming, ...(streaming ? { stream_options: { include_usage: true } } : {}), temperature: profile.temperature,
     ...(profile.provider === 'openai' ? { max_completion_tokens: profile.maxOutputTokens } : { max_tokens: profile.maxOutputTokens }),
     ...(tools.length ? { tools, tool_choice: requireTool ? 'required' : 'auto' } : {}),
     ...(profile.provider === 'exaone' ? { reasoning_effort: 'low', chat_template_kwargs: { preserve_thinking: false } } : {}),
@@ -177,7 +179,7 @@ export async function requestCloudCompletion(
   let receivedDelta = false;
   for (let attempt = 0; ; attempt++) {
     try {
-      data = await requestCloudJson(snapshot, url, body, signal, undefined, onDelta ? (content, reasoning) => { receivedDelta = true; onDelta(content, reasoning); } : undefined);
+      data = await requestCloudJson(snapshot, url, body, signal, undefined, streaming ? (content, reasoning) => { receivedDelta = true; onDelta?.(content, reasoning); } : undefined, onAgentStream);
       break;
     } catch (error) {
       if (signal.aborted || receivedDelta || attempt >= 2 || !/HTTP\s+(?:502|503|504)\b/.test(String(error))) throw error;
@@ -203,16 +205,18 @@ export async function requestCloudCompletion(
   return { message: choice.message, finishReason: choice.finish_reason };
 }
 
-async function requestCloudJson(snapshot: CloudSnapshot, url: string, body: Record<string, unknown> | null, signal: AbortSignal, after?: string, onDelta?: (content: string, reasoning: string) => void): Promise<Record<string, any>> {
+async function requestCloudJson(snapshot: CloudSnapshot, url: string, body: Record<string, unknown> | null, signal: AbortSignal, after?: string, onDelta?: (content: string, reasoning: string) => void, onAgentStream?: (update: AgentStreamUpdate) => void): Promise<Record<string, any>> {
   if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
   let data: Record<string, any>;
   const message: Record<string, any> = { role: 'assistant', content: '', reasoning_content: '' };
   let finishReason: string | null = null;
   let usage: unknown;
   const toolCalls: Record<number, any> = {};
+  const agentStream = onAgentStream ? createAgentStream(onAgentStream) : undefined;
   const consume = (chunk: Record<string, any>) => {
     if (signal.aborted) return;
     if (chunk.error) throw new Error(String(chunk.error.message || 'AI 스트림 오류').split(snapshot.apiKey || '\u0000').join('[redacted]'));
+    agentStream?.consume(chunk);
     if (chunk.usage) usage = chunk.usage;
     const choice = chunk.choices?.find((item: any) => item.index === 0) || chunk.choices?.[0];
     if (!choice) return;
@@ -242,7 +246,7 @@ async function requestCloudJson(snapshot: CloudSnapshot, url: string, body: Reco
       if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
       data = await invoke<Record<string, any>>('cloud_ai_request', { request: { id, url, apiKey: snapshot.apiKey, body, after, timeoutSeconds: snapshot.profile.timeoutSeconds }, ...(channel ? { onChunk: channel } : {}) });
       if (streamError) throw streamError;
-    } finally { signal.removeEventListener('abort', cancel); }
+    } catch (error) { agentStream?.interrupt(); throw error; } finally { signal.removeEventListener('abort', cancel); }
   } else {
     const controller = new AbortController();
     const cancel = () => controller.abort();
@@ -280,11 +284,17 @@ async function requestCloudJson(snapshot: CloudSnapshot, url: string, body: Reco
         throw new Error(`${snapshot.profile.name}: HTTP ${response.status} · ${[hint, detail].filter(Boolean).join(' ')}`);
       }
     } catch (error) {
+      agentStream?.interrupt();
       if (!signal.aborted && controller.signal.aborted) throw new Error(`${snapshot.profile.name}: AI 응답 대기 시간이 초과되었습니다. 다시 시도하거나 대기 한도를 조절하세요.`);
       throw error;
     } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
   }
-  if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+  if (signal.aborted) { agentStream?.interrupt(); throw new DOMException('작업을 중지했습니다.', 'AbortError'); }
+  if (agentStream && !data.choices) return agentStream.finish();
+  if (onAgentStream && data.choices?.[0]?.message) {
+    const choice = data.choices[0];
+    onAgentStream({ id: crypto.randomUUID(), content: choice.message.content || '', tools: choice.message.tool_calls || [], state: choice.finish_reason === 'length' ? 'truncated' : 'received' });
+  }
   if (onDelta && !data.choices) {
     if (Object.keys(toolCalls).length) message.tool_calls = Object.values(toolCalls);
     return { choices: [{ message, finish_reason: finishReason }], usage };

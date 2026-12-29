@@ -17,7 +17,7 @@ import './CodingAgentView.css';
 
 type Props = { isVisible: boolean; currentModel: string | null; serverModels: ModelInfo[]; onBusyChange: (busy: boolean) => void };
 type ApprovalMode = 'ask' | 'partial' | 'auto';
-type QueuedTask = { plan?: { model: string; cloud: CloudSnapshot | null }; approvalMode: ApprovalMode; tabId?: string; cloud: CloudSnapshot | null; id: string; task: string; model: string; project: Project | null; targetFile: string; selection?: CodeSelection; mode: AgentMode; allowCommands: boolean; status: 'waiting' | 'running' | 'done' | 'stopped' | 'error' | 'cancelled' };
+type QueuedTask = { contextTokens: number; plan?: { model: string; cloud: CloudSnapshot | null; contextTokens: number }; approvalMode: ApprovalMode; tabId?: string; cloud: CloudSnapshot | null; id: string; task: string; model: string; project: Project | null; targetFile: string; selection?: CodeSelection; mode: AgentMode; allowCommands: boolean; status: 'waiting' | 'running' | 'done' | 'stopped' | 'error' | 'cancelled' };
 const taskStatus = { waiting: '대기', running: '실행 중', done: '완료', stopped: '중지', error: '오류', cancelled: '취소' };
 const formatExecutionDate = (value: number) => new Date(value).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 
@@ -127,7 +127,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     return () => { active = false; };
   }, []);
   const persistHistory = (record: AgentHistory) => {
-    const snapshot = { ...record, events: record.events.map(({ kind, text, name, before, after, timestamp }) => ({ kind, text, name, before, after, timestamp })) };
+    const snapshot = { ...record, events: record.events.map(({ kind, text, name, before, after, timestamp, streamId, streamState }) => ({ kind, text, name, before, after, timestamp, streamId, streamState })) };
     if (mounted.current) setHistories(previous => [snapshot, ...previous.filter(item => item.id !== snapshot.id)].sort((a, b) => b.created - a.created));
     void saveAgentHistory(snapshot).then(() => {
       if (mounted.current) setHistoryNotice('자동 저장됨 · 이 PC에 보관됩니다.');
@@ -157,7 +157,34 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   }, []);
   const role = mode === 'edit' ? 'agent' : 'plan';
   const cloudSettings = loadCloudSettings();
-  const cloud = captureCloudConfig(role);
+  const [contexts, setContexts] = useState<Partial<Record<'agent' | 'plan', number>>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('jena_agent_context_tokens') || '{}');
+      return Object.fromEntries(Object.entries(saved).filter(([key, value]) => ['agent', 'plan'].includes(key) && Number.isInteger(value) && Number(value) >= 8192 && Number(value) <= 4194304));
+    } catch { return {}; }
+  });
+  const roleContext = (target: 'agent' | 'plan', snapshot: CloudSnapshot | null) => contexts[target] ?? snapshot?.profile.contextTokens ?? 8192;
+  const captureAgentConfig = (target: 'agent' | 'plan') => {
+    const snapshot = captureCloudConfig(target);
+    const contextTokens = roleContext(target, snapshot);
+    return { contextTokens, cloud: snapshot ? { ...snapshot, profile: { ...snapshot.profile, contextTokens, maxOutputTokens: Math.min(snapshot.profile.maxOutputTokens, Math.floor(contextTokens * 0.4)) } } : null };
+  };
+  const { cloud, contextTokens } = captureAgentConfig(role);
+  const [contextDraft, setContextDraft] = useState(String(contextTokens));
+  const [contextError, setContextError] = useState('');
+  useEffect(() => { setContextDraft(String(contextTokens)); setContextError(''); }, [role, contextTokens]);
+  const saveContext = (value: string) => {
+    const tokens = Number(value);
+    if (!Number.isInteger(tokens) || tokens < 8192 || tokens > 4194304) {
+      setContextError('8,192~4,194,304 사이의 정수를 입력하세요.');
+      return;
+    }
+    const next = { ...contexts, [role]: tokens };
+    setContexts(next); setContextError('');
+    try { localStorage.setItem('jena_agent_context_tokens', JSON.stringify(next)); }
+    catch { setContextError('설정을 저장하지 못했습니다. 이번 세션에만 적용됩니다.'); }
+    setProbe('컨텍스트가 변경되었습니다. 다시 검사해 주세요.');
+  };
   const provider = cloud?.profile.provider || 'local';
   const [cloudModels, setCloudModels] = useState<string[]>([]);
   const [modelNotice, setModelNotice] = useState('');
@@ -202,6 +229,8 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   }, []);
 
   const resultsRef = useRef<HTMLDetailsElement>(null);
+  const streamRef = useRef<HTMLDivElement>(null);
+  const [followStream, setFollowStream] = useState(true);
   const controller = useRef<AbortController | null>(null);
   const approval = useRef<PendingCommand | null>(null);
   const mounted = useRef(true);
@@ -210,6 +239,10 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const shownEvents = selectedHistory?.events || events;
   const executionDate = selectedHistory?.created ?? runInfo?.created;
   const changes = shownEvents.filter(event => event.kind === 'change');
+  const latestStream = shownEvents.filter(event => event.kind === 'stream' && (!busy || selectedHistory || !runInfo || (event.timestamp || 0) >= runInfo.created)).at(-1);
+  const streamLabels = { receiving: '수신 중 · 아직 저장되지 않음', received: '수신 완료 · 실제 저장·실행은 도구 기록 확인', interrupted: '중단된 응답 · 미완성 도구 실행 안 함', truncated: '응답 잘림 · 미완성 도구 실행 안 함' };
+  const streamLabel = (event: AgentEvent) => event.name === '명령 출력' ? ({ receiving: '명령 실행 중 · 출력 수신', received: '명령 출력 종료 · 종료 코드는 작업 기록 확인', interrupted: '명령 중지·오류 · 이미 실행된 효과는 유지', truncated: '명령 출력 일부 생략' }[event.streamState || 'interrupted']) : streamLabels[event.streamState || 'interrupted'];
+  useEffect(() => { if (followStream && streamRef.current) streamRef.current.scrollTop = streamRef.current.scrollHeight; }, [latestStream, followStream]);
   const canRun = native && hasStage && Boolean(effectiveModel && (project || selection) && task.trim());
   const waiting = jobs.filter(job => job.status === 'waiting');
 
@@ -273,7 +306,11 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
 
   const append = (event: AgentEvent) => {
     if (mounted.current) {
-      setEvents(previous => [...previous, { ...event, timestamp: event.timestamp ?? Date.now() }]);
+      setEvents(previous => {
+        const index = event.streamId ? previous.findIndex(item => item.streamId === event.streamId) : -1;
+        const next = { ...event, timestamp: event.timestamp ?? Date.now() };
+        return index < 0 ? [...previous, next] : previous.map((item, i) => i === index ? next : item);
+      });
       if (event.selection) setSelection(event.selection);
     }
   };
@@ -293,17 +330,23 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const execute = async (job?: QueuedTask) => {
     if (controller.current) return;
     const checkOnly = !job;
-    const config = job || { model: effectiveModel, cloud, project, targetFile, selection, mode, allowCommands, approvalMode };
+    const config = job || { model: effectiveModel, cloud, contextTokens, project, targetFile, selection, mode, allowCommands, approvalMode };
     const submittedTask = job?.task || '';
     const { model: runModel, project: runProject, targetFile: runTarget, selection: runSelection, mode: runMode, allowCommands: runCommands, cloud: runCloud } = config;
     const scope = runSelection ? `${runSelection.name} ${runSelection.startLine}~${runSelection.endLine}줄` : runTarget || runProject?.path || '';
     const contextKey = conversationKey(job?.tabId || activeTaskTab, runProject?.path, runTarget);
     const priorConversation = runSelection ? [] : conversations[contextKey] || [];
     const record: AgentHistory | undefined = job ? { id: job.id, task: submittedTask, model: runModel, scope, mode: runMode, projectPath: runProject?.path, created: Date.now(), updated: Date.now(), status: 'running', events: [] } : undefined;
+    let lastStreamSave = 0;
     const recordEvent = (event: AgentEvent) => {
       event = { ...event, timestamp: event.timestamp ?? Date.now() };
       append(event);
-      if (record) { record.events.push(event); record.updated = Date.now(); persistHistory(record); }
+      if (record) {
+        const index = event.streamId ? record.events.findIndex(item => item.streamId === event.streamId) : -1;
+        if (index < 0) record.events.push(event); else record.events[index] = event;
+        record.updated = Date.now();
+        if (event.kind !== 'stream' || event.streamState !== 'receiving' || Date.now() - lastStreamSave >= 500) { lastStreamSave = Date.now(); persistHistory(record); }
+      }
     };
     if (job) setJobs(previous => previous.map(item => item.id === job.id ? { ...item, status: 'running' } : item));
     const active = new AbortController();
@@ -338,11 +381,11 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     try {
       if (checkOnly) {
         setProbe('실제 모델의 구조화된 도구 호출과 결과 처리를 검사하고 있습니다…');
-        const detail = await probeAgentModel(runModel, active.signal, updateStats, runCloud);
+        const detail = await probeAgentModel(runModel, active.signal, updateStats, runCloud, text => setProbe(text), config.contextTokens);
         if (!active.signal.aborted) setProbe(detail);
       } else {
         if (priorConversation.length) recordEvent({ kind: 'status', text: `이전 작업 ${priorConversation.length}개의 맥락을 이어서 실행합니다. 현재 파일은 다시 확인합니다.` });
-        await runCodingWorkflow({ conversation: priorConversation, plan: job?.plan, cloud: runCloud, model: runModel, project: runProject, task: submittedTask, targetFile: runTarget || undefined, selection: runSelection, mode: runMode, allowCommands: runCommands, signal: active.signal, onEvent: recordEvent, onStats: updateStats,
+        await runCodingWorkflow({ conversation: priorConversation, plan: job?.plan, cloud: runCloud, contextTokens: config.contextTokens, model: runModel, project: runProject, task: submittedTask, targetFile: runTarget || undefined, selection: runSelection, mode: runMode, allowCommands: runCommands, signal: active.signal, onEvent: recordEvent, onStats: updateStats,
           approveCommand: command => requestApproval('command', command),
           approveChange: description => requestApproval('change', description),
         });
@@ -383,10 +426,11 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     if (blocked) { setNotice(blocked); return; }
     setNotice('');
     if (!controller.current && waiting.length === 0) setQueuePaused(false);
-    const runCloud = captureCloudConfig(executionMode === 'edit' ? 'agent' : 'plan');
-    const planCloud = captureCloudConfig('plan');
-    const plan = executionMode === 'edit' && stages.plan ? { model: planCloud?.profile.model || model, cloud: planCloud } : undefined;
-    setJobs(previous => [...previous, { id: crypto.randomUUID(), tabId: activeTaskTab, task: submittedTask, model: runCloud?.profile.model || model, cloud: runCloud, project, targetFile, selection, mode: executionMode, plan, allowCommands, approvalMode, status: 'waiting' }]);
+    const runConfig = captureAgentConfig(executionMode === 'edit' ? 'agent' : 'plan');
+    const runCloud = runConfig.cloud;
+    const planConfig = captureAgentConfig('plan');
+    const plan = executionMode === 'edit' && stages.plan ? { model: planConfig.cloud?.profile.model || model, ...planConfig } : undefined;
+    setJobs(previous => [...previous, { id: crypto.randomUUID(), tabId: activeTaskTab, task: submittedTask, model: runCloud?.profile.model || model, contextTokens: runConfig.contextTokens, cloud: runCloud, project, targetFile, selection, mode: executionMode, plan, allowCommands, approvalMode, status: 'waiting' }]);
     if (savedTask === undefined) {
       setTask('');
       if (inputRef.current) { inputRef.current.value = ''; inputRef.current.focus(); }
@@ -467,6 +511,13 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       {!cloud && <option value="">다운로드한 대화 모델 선택</option>}
       {(cloud ? [...new Set([effectiveModel, ...cloudModels])] : choices).map(name => <option value={name} key={name}>{name}</option>)}
     </select>
+    <label htmlFor={`${prefix}-context`}>Context 토큰</label>
+    <input id={`${prefix}-context`} type="number" min={8192} max={4194304} step={1} value={contextDraft} disabled={busy}
+      aria-describedby={`${prefix}-context-help`} aria-invalid={Boolean(contextError)}
+      onChange={event => { setContextDraft(event.target.value); saveContext(event.target.value); }}
+      onBlur={() => setContextDraft(String(contextTokens))} />
+    <small id={`${prefix}-context-help`}>적용값: {contextTokens.toLocaleString()}토큰 · 입력과 출력을 합한 전체 크기입니다. Agent·Plan별로 저장하며 코드 분석은 Plan 값을 사용합니다. 다음 제출부터 적용됩니다. 로컬 모델은 실행 시 다시 로드할 수 있으며 메모리와 모델 한도에 따라 실패할 수 있습니다.{cloud && ' 클라우드 출력 예산은 전체 크기의 40% 이내로 제한합니다.'}</small>
+    {contextError && <small role="alert">{contextError}</small>}
     <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => window.dispatchEvent(new Event('open-cloud-ai-settings'))}>공급자 연결 설정</button>
     <small>Cloud AI setting에서 공급자 연결과 API 키를 설정하세요. Agent와 Plan의 선택은 각각 저장되며 코드 분석은 Plan 설정을 사용합니다.</small>
     {cloud && modelNotice && <small role="status">{modelNotice}</small>}
@@ -551,6 +602,12 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
           </article>)}
         </div>
       </section>}
+    {(busy || latestStream) && <section className="coding-agent__stream" aria-label="Agent 실시간 작업">
+      <div className="coding-agent__stream-heading"><strong>실시간 작업</strong><label><input type="checkbox" checked={followStream} onChange={event => setFollowStream(event.target.checked)} /> 자동 스크롤</label></div>
+      <p role="status">{latestStream ? streamLabel(latestStream) : '모델 연결·응답 준비 중…'}</p>
+      <small>생성 미리보기 · 파일 저장과 명령 실행 결과는 아래 작업 기록에 표시됩니다.</small>
+      <div ref={streamRef} className="coding-agent__stream-code" tabIndex={0} aria-label="생성 중인 코드와 도구 호출"><WrappedPre>{latestStream?.text || '첫 응답을 기다리고 있습니다.'}</WrappedPre></div>
+    </section>}
     <details ref={resultsRef} className="coding-agent__results" open={selectedHistory ? true : undefined}><summary>작업 결과 · 기록 {shownEvents.length}개 · 변경 {changes.length}개{executionDate && <time className="coding-agent__execution-date" dateTime={new Date(executionDate).toISOString()}>실행 · {formatExecutionDate(executionDate)}</time>}</summary>
     <section className="coding-agent__timeline" aria-labelledby="coding-agent-timeline-title">
       <h2 id="coding-agent-timeline-title">작업 기록</h2>
@@ -561,7 +618,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       </div>
       {shownEvents.length === 0 && <p className="coding-agent__empty">모델 검사, 파일 탐색, 수정, 실행 결과가 여기에 표시됩니다.</p>}
       <ol aria-live="polite" aria-relevant="additions">
-        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details open={event.kind === 'message' || event.kind === 'error'}><summary>{(event.timestamp ?? selectedHistory?.created) && <time className="coding-agent__execution-date" dateTime={new Date(event.timestamp ?? selectedHistory!.created).toISOString()}>{event.timestamp ? '' : '작업 시작 · '}{formatExecutionDate(event.timestamp ?? selectedHistory!.created)}</time>}{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><WrappedPre>{event.text}</WrappedPre></details></li>)}
+        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details open={event.kind === 'message' || event.kind === 'error' || event.kind === 'stream'}><summary>{(event.timestamp ?? selectedHistory?.created) && <time className="coding-agent__execution-date" dateTime={new Date(event.timestamp ?? selectedHistory!.created).toISOString()}>{event.timestamp ? '' : '작업 시작 · '}{formatExecutionDate(event.timestamp ?? selectedHistory!.created)}</time>}{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : event.kind === 'stream' ? `생성 미리보기 · ${streamLabel(event)}` : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><WrappedPre>{event.text}</WrappedPre></details></li>)}
       </ol>
     </section>
     {changes.length > 0 && <section className="coding-agent__changes" aria-labelledby="coding-agent-changes-title"><h2 id="coding-agent-changes-title">파일 변경 확인</h2>
@@ -612,7 +669,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         <span>Context · {stats?.promptTokens == null ? stats ? '미제공' : busy ? '측정 중' : '—' : `${stats.promptTokens.toLocaleString()} tok`}</span>
         <span>출력 · {stats?.outputTokens == null ? stats ? '미제공' : '—' : `${stats.outputTokens.toLocaleString()} tok`}</span>
         <span>{stats?.speedSource === 'request' ? '요청 평균' : '생성 속도'} · {stats?.tokensPerSecond == null ? stats ? '미제공' : busy ? '측정 중' : '—' : `${stats.tokensPerSecond.toFixed(1)} tok/s`}</span>
-        <small>각 모델 응답 완료 시 갱신 · Context는 최근 요청의 입력 토큰 수 · 한도는 Cloud AI setting에서 조절</small>
+        <small>생성 내용은 실시간 표시 · 토큰 통계는 응답 완료 시 갱신 · Context는 최근 요청 입력 수</small>
       </div>
       <div className="coding-agent__actions">
         <button className="btn btn--primary" type="submit" aria-label={busy || (queuePaused && waiting.length > 0) ? "대기열에 추가" : "작업 실행"} aria-keyshortcuts="Control+Enter Meta+Enter" disabled={!canRun}><Icon name="play" size={15} /> {busy || (queuePaused && waiting.length > 0) ? "대기열에 추가" : "작업 실행"} (Ctrl+Enter)</button>

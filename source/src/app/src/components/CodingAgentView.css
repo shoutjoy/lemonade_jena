@@ -280,3 +280,11 @@
 .coding-agent__stage:has(input:checked) { background: #2563eb; border-color: #2563eb; color: #fff; }
 .coding-agent__stage input { accent-color: #2563eb; }
 .coding-agent__stage-summary { display: block; margin: 8px 0; }
+
+.coding-agent__stream { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-secondary); min-width: 0; }
+.coding-agent__stream-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.coding-agent__stream-heading label, .coding-agent__stream small { font-size: 12px; opacity: .8; }
+.coding-agent__stream-code { margin-top: 8px; max-height: 360px; min-height: 90px; overflow: auto; overscroll-behavior: contain; }
+.coding-agent__stream-code pre { margin: 0; font-family: Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.coding-agent__model input[type="number"] { flex: 1; min-width: 140px; max-width: 100%; box-sizing: border-box; border: 1px solid var(--border, #666); background: var(--bg-secondary, #242424); color: inherit; border-radius: 8px; padding: 10px; font: inherit; }

@@ -62,6 +62,14 @@ vm.runInNewContext(ts.transpileModule('export class Client {' + method + '}', {
   const large = preparedClient({ model_name: 'local', recipe: 'llamacpp', context: 16384 });
   await large.agentReady(readySignal, 'local');
   assert.equal(large.loads.length, 0, 'do not reduce an already sufficient context');
+  const custom = preparedClient({ model_name: 'local', recipe: 'llamacpp', context: 8192 });
+  await custom.agentReady(readySignal, 'local', undefined, 32768);
+  assert.equal(custom.loads[0].options.ctx_size, 32768);
+  await custom.agentReady(readySignal, 'local', undefined, 16384);
+  assert.equal(custom.loads[1].options.ctx_size, 16384, 'explicit setting can reduce context');
+  await custom.agentReady(readySignal, 'local', undefined, 16384);
+  assert.equal(custom.loads.length, 2, 'unchanged setting does not reload');
+  await assert.rejects(custom.agentReady(readySignal, 'local', undefined, 0), /정수/);
   const cold = preparedClient();
   await cold.agentReady(readySignal, 'local');
   assert.equal(cold.loads[0].kind, 'load');

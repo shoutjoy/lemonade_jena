@@ -500,7 +500,7 @@ test('native Agent probes tools, changes real project through host, approves com
       const turn = taskTurns.get(task) || 0;
       taskTurns.set(task, turn + 1);
       if (task.includes('중지')) message = { role: 'assistant', content: null, tool_calls: [call('run_project_command', { command: 'Write-Output never-run' })] };
-      else if (turn === 0) message = { role: 'assistant', content: '테스트 파일을 만들고 검증하겠습니다.', tool_calls: [call('write_project_files', { files: [{ name: 'hello.txt', content: 'hello agent\n', expectedContent: null }] })] };
+      else if (turn === 0) message = { role: 'assistant', content: '테스트 파일을 만들고 검증하겠습니다.', tool_calls: [call('create_project_file', { name: 'hello.txt', content: 'hello agent\n' })] };
       else if (turn === 1) message = { role: 'assistant', content: null, tool_calls: [call('run_project_command', { command: 'Write-Output test' })] };
       else message = { role: 'assistant', content: 'hello.txt 저장 및 승인한 테스트 명령 성공.' };
     }
@@ -698,6 +698,7 @@ test('submitted commands clear the input, queue in order, support cancellation a
   const submittedBox = await submitted.boundingBox();
   const inputBox = await input.boundingBox();
   expect(submittedBox!.y + submittedBox!.height).toBeLessThan(inputBox!.y);
+  await agent.getByRole('button', { name: '대기열에 추가', exact: true }).scrollIntoViewIfNeeded();
   await expect(agent.getByRole('button', { name: '대기열에 추가', exact: true })).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath('agent-command-queue.png') });
   releaseFirst();
@@ -1157,7 +1158,7 @@ for (const permission of ['ask', 'partial', 'auto'] as const) {
       if (body.tools.some((item: any) => item.function.name === 'agent_capability_check')) {
         message = results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
           : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] };
-      } else if (!results.length) message = { role: 'assistant', tool_calls: [call('write_project_files', { files: [{ name: 'src/generated/app.py', content: 'print(42)', expectedContent: null }] })] };
+      } else if (!results.length) message = { role: 'assistant', tool_calls: [call('create_project_file', { name: 'src/generated/app.py', content: 'print(42)' })] };
       else if (results.length === 1) message = { role: 'assistant', tool_calls: [call('run_project_command', { command: 'Write-Output permission-test' })] };
       else message = { role: 'assistant', content: '권한 방식 검증 완료' };
       await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
@@ -1208,7 +1209,7 @@ for (const recover of [true, false]) {
         else if (recover && round === 1) message = { role: 'assistant', content: '앱 구현 완료' };
         else if (recover && round === 2) {
           expect(body.tool_choice).toBe('required');
-          expect(body.tools.every((item: any) => ['create_project_file', 'append_project_file', 'write_project_files', 'edit_project_file'].includes(item.function.name))).toBe(true);
+          expect(body.tools.every((item: any) => ['create_project_file', 'append_project_file', 'read_project_file', 'edit_project_file'].includes(item.function.name))).toBe(true);
           message = { role: 'assistant', tool_calls: [call('create_project_file', { name: 'src/main.py', content: 'print("created")' })] };
         } else message = { role: 'assistant', content: '앱 구현 완료' };
         round++;
@@ -1389,4 +1390,126 @@ test('Agent opens collapsed work results on submit and keeps pending progress vi
   } finally { release(); }
   await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles['main.py'])).toBe('print(42)');
+});
+
+
+test('Agent context tokens persist by role and reject invalid values', async ({ page }, testInfo) => {
+  await nativeProject(page);
+  await mockModel(page);
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
+  const input = agent.getByLabel('Context 토큰', { exact: true });
+  await expect(input).toHaveValue('8192');
+  await input.fill('32768');
+  await input.blur();
+  await agent.getByRole('checkbox', { name: 'plan', exact: true }).check();
+  await expect(input).toHaveValue('8192');
+  await input.fill('16384');
+  await input.blur();
+  await agent.getByRole('checkbox', { name: 'agent', exact: true }).uncheck();
+  await agent.getByRole('checkbox', { name: 'agent', exact: true }).check();
+  await expect(input).toHaveValue('32768');
+  await input.fill('100');
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await input.blur();
+  await expect(input).toHaveValue('32768');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('jena_agent_context_tokens')!))).toEqual({ agent: 32768, plan: 16384 });
+  await page.reload();
+  await agent.locator('button[aria-controls="coding-agent-model-panel"]').click();
+  await expect(input).toHaveValue('32768');
+  await page.screenshot({ path: testInfo.outputPath('agent-context-setting.png') });
+});
+
+for (const outcome of ['finish', 'disconnect', 'stop'] as const) {
+  test(`Agent streams code before saving and retains preview after ${outcome}`, async ({ page }, testInfo) => {
+    await nativeProject(page);
+    await mockModel(page);
+    await page.addInitScript(() => {
+      const host = window as any;
+      const original = window.fetch.bind(window);
+      host.__streamRequests = [];
+      window.fetch = async (input: any, init?: RequestInit) => {
+        if (!String(input).includes('/api/v1/chat/completions')) return original(input, init);
+        const body = JSON.parse(String(init?.body || '{}'));
+        const probe = body.tools?.some((tool: any) => tool.function.name === 'agent_capability_check');
+        const results = body.messages.filter((message: any) => message.role === 'tool');
+        const json = (message: any) => new Response(JSON.stringify({ choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] }), { headers: { 'Content-Type': 'application/json' } });
+        if (probe) return json(results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt } : { role: 'assistant', tool_calls: [{ id: 'probe', type: 'function', function: { name: 'agent_capability_check', arguments: JSON.stringify({ challenge: body.messages[1].content }) } }] });
+        host.__streamRequests.push(body.stream);
+        if (results.length) return json({ role: 'assistant', content: '스트리밍 파일 저장 완료' });
+        const encode = (delta: any, finish_reason: string | null = null) => new TextEncoder().encode('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+        return new Response(new ReadableStream({ start(controller) {
+          controller.enqueue(encode({ tool_calls: [{ index: 0, id: 'live-code', function: { name: 'create_project_file', arguments: '{"name":"main.py","content":"print(' } }] }));
+          host.__finishAgentStream = () => { controller.enqueue(encode({ tool_calls: [{ index: 0, function: { arguments: '42)"}' } }] }, 'tool_calls')); controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n')); controller.close(); };
+          host.__failAgentStream = () => controller.error(new Error('test connection lost'));
+        } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      };
+    });
+    await page.goto('/#/agent');
+    const agent = page.locator('.coding-agent');
+    await agent.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
+    await page.getByLabel('작업 명령', { exact: true }).fill('Create a tiny Python app');
+    await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
+    const live = agent.getByRole('region', { name: 'Agent 실시간 작업' });
+    await expect(live).toContainText('main.py');
+    await expect(live).toContainText('print(');
+    await expect(live).toContainText('수신 중');
+    expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({});
+    await agent.locator('.coding-agent__results > summary').click();
+    await expect(agent.locator('.coding-agent__results')).not.toHaveAttribute('open', '');
+    await expect(live).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`agent-live-${outcome}.png`) });
+    if (outcome === 'finish') {
+      await page.evaluate(() => (window as any).__finishAgentStream());
+      await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
+      expect(await page.evaluate(() => (window as any).__agentWrittenFiles['main.py'])).toBe('print(42)');
+    } else {
+      if (outcome === 'stop') await agent.getByRole('button', { name: '중지', exact: true }).click();
+      else await page.evaluate(() => (window as any).__failAgentStream());
+      await expect(agent.locator(`.coding-agent__submitted-task--${outcome === 'stop' ? 'stopped' : 'error'}`)).toHaveCount(1);
+      await expect(live).toContainText('중단된 응답');
+      await expect(live).toContainText('print(');
+      expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({});
+      await page.reload();
+      await expect(live).toContainText('print(');
+      await expect(live).toContainText('중단된 응답');
+    }
+    expect(await page.evaluate(() => (window as any).__streamRequests.every(Boolean))).toBe(true);
+  });
+}
+
+test('Agent shows command output before the native command resolves', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  await page.addInitScript(() => {
+    const host = window as any;
+    const original = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (name: string, args: any) => {
+      if (name !== 'run_project_command') return original(name, args);
+      args.onOutput.onmessage({ stream: 'stdout', text: 'first live command output' });
+      return new Promise(resolve => { host.__finishCommand = () => resolve({ stdout: 'first live command output\nfinished', stderr: '', exitCode: 0, timedOut: false }); });
+    };
+  });
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((item: any) => item.role === 'tool');
+    const probe = body.tools.some((item: any) => item.function.name === 'agent_capability_check');
+    const call = (name: string, args: any) => ({ id: 'command', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const message = probe ? results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] }
+      : results.length ? { role: 'assistant', content: 'validation done' } : { role: 'assistant', tool_calls: [call('run_project_command', { command: 'Write-Output test' })] };
+    await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  await agent.getByLabel('권한 승인 방식', { exact: true }).selectOption('auto');
+  await page.getByLabel('작업 명령', { exact: true }).fill('Test project');
+  await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
+  const live = agent.getByRole('region', { name: 'Agent 실시간 작업' });
+  await expect(live).toContainText('명령 실행 중');
+  await expect(live).toContainText('first live command output');
+  await expect(agent.locator('.coding-agent__submitted-task--running')).toHaveCount(1);
+  await page.evaluate(() => (window as any).__finishCommand());
+  await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
 });

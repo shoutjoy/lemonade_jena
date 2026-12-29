@@ -9,6 +9,9 @@
     "edit"
   ],
   "appFeatures": [
+    "agent-live-code-streaming",
+    "agent-command-output-streaming",
+    "agent-interrupted-draft-history",
     "agent-preserve-latest-file-read",
     "agent-coding-context-preparation",
     "agent-response-heartbeat",
@@ -163,7 +166,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "4EF7EC5D97FA09D4E41B68458998C456A3456161203A551BCA07E736F78CA10E"
+      "sha256": "D965E672C4E2BF05FA580A0F7BE92E155D3BDA36F9F697F11398606B2FB93C2E"
     },
     {
       "path": "bin\\lemonade-app.cmd",
@@ -523,7 +526,7 @@
     },
     {
       "path": "bridge\\LemonadeBridge.exe",
-      "sha256": "CF9E08D8BC2549A93C8828FBE4A5CF903D546490E544B194C02E555EBD6EF357"
+      "sha256": "A74C5AB8DD6DC29BC75D57B4C74DB308774C217DAED633894F6437CD51E93066"
     },
     {
       "path": "bridge\\native-host.json",

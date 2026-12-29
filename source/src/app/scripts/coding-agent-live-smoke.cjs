@@ -55,29 +55,31 @@ async function json(endpoint, options = {}) {
 }
 const budget = load('src/features/agent/contextBudget.ts');
 const conversation = load('src/features/agent/conversation.ts');
+const streaming = load('src/features/agent/streaming.ts', {}, { TextDecoder });
 const fileTools = load('src/tools/fileTools.ts', { '../features/chatHistory/generatedFiles': generated, '../features/chatHistory/projectWorkspace': files });
 const settings = load('src/generationSettings.ts', { './storage': { storageKey: name => name } }, { setTimeout, clearTimeout });
 const apiSource = fs.readFileSync(path.join(app, 'src/api.ts'), 'utf8');
 const apiModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule('export class Client {' + apiSource.slice(apiSource.indexOf('  async agentReady('), apiSource.indexOf('  async chatCompletionOnce(')) + '}', { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-  module: apiModule, exports: apiModule.exports, DOMException, performance, ...budget, effectiveSlotContextSize: value => value, setInterval, clearInterval, chatRequestDeadline: settings.chatRequestDeadline,
+  module: apiModule, exports: apiModule.exports, DOMException, performance, ...budget, ...streaming, effectiveSlotContextSize: value => value, setInterval, clearInterval, chatRequestDeadline: settings.chatRequestDeadline,
 });
 const api = new apiModule.exports.Client();
 api._json = json;
+api._fetch = async (endpoint, options) => fetch(base + endpoint, { method: options.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options.body), signal: options.signal });
 let latestHealth = {};
 Object.defineProperty(api, 'loadedModels', { get: () => latestHealth.all_models_loaded || [] });
 api.health = async signal => latestHealth = await json('/api/v1/health', { signal });
 api.loadedModelContextSize = async runtime => runtime.recipe_options?.ctx_size || 4096;
 api.loadModel = async (name, options) => json('/api/v1/load', { method: 'POST', body: { model_name: name, ...options, save_options: false } });
 api.reloadModel = async (name, options) => { await json('/api/v1/unload', { method: 'POST', body: { model_name: name } }); return api.loadModel(name, options); };
-const host = { async invoke(name, args) {
+const host = { Channel: class {}, async invoke(name, args) {
   assert.equal(name, 'run_project_command');
   assert.equal(args.command.trim(), 'node --check app.js');
   const result = spawnSync(process.execPath, ['--check', 'app.js'], { cwd: folder, encoding: 'utf8', timeout: 60000, windowsHide: true });
   return { stdout: result.stdout || '', stderr: result.stderr || '', exitCode: result.status, timedOut: Boolean(result.error) };
 } };
 const engine = load('src/features/agent/codingAgent.ts', {
-  './contextBudget': budget, './conversation': conversation, '../../api': { api },
+  './contextBudget': budget, './conversation': conversation, './streaming': streaming, '../../api': { api },
   '../cloudAI/cloudAI': {}, '../../tools/fileTools': fileTools, '../../tools/selectionAgent': {},
   '../chatHistory/codeSelection': {}, '../chatHistory/generatedFiles': generated,
   '../chatHistory/projectWorkspace': files, '@tauri-apps/api/core': host,
@@ -91,6 +93,25 @@ const options = {
 (async () => {
   let browser, server;
   try {
+    if (process.env.LEMONADE_AGENT_SMOKE_STREAM_ONLY === '1') {
+      await api.agentReady(controller.signal, model);
+      const updates = [];
+      let finished = false;
+      let early = false;
+      const result = await api.agentCompletion(model, [
+        { role: 'system', content: 'Call stream_probe exactly once with snippet print(42). No commentary.' },
+        { role: 'user', content: 'Call the tool now.' },
+      ], [{ type: 'function', function: { name: 'stream_probe', description: 'Return a short code snippet. This test does not execute code.', parameters: { type: 'object', properties: { snippet: { type: 'string' } }, required: ['snippet'], additionalProperties: false } } }], controller.signal, undefined, undefined, true, update => {
+        updates.push(update);
+        if (!finished && update.state === 'receiving' && update.tools.some(tool => tool.function.arguments)) early = true;
+      });
+      finished = true;
+      assert.ok(early, 'actual model code must arrive before the response finishes');
+      assert.equal(result.finishReason, 'tool_calls');
+      JSON.parse(result.message.tool_calls[0].function.arguments);
+      console.log(`PASS: actual local model SSE produced ${updates.length} previews before completion; no tool was executed.`);
+      return;
+    }
     await engine.runCodingAgent({ ...options, task: 'Create a tiny working browser counter app in index.html and app.js, no dependencies. Display a number initially 0 in an element id="count". Buttons with exact labels Increment and Reset must work. Use DOM event listeners. Keep each file below 1000 characters. Save real files and validate with exactly: node --check app.js. Do not run other commands.' });
     assert.ok(fs.existsSync(safe('index.html')) && fs.existsSync(safe('app.js')));
     const first = conversation.summarizeAgentRun({ task: 'Create browser counter with Increment and Reset', status: 'done', events });

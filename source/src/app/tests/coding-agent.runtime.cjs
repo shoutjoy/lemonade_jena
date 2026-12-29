@@ -11,6 +11,7 @@ const cloudTransport = { async requestCloudCompletion(snapshot, messages, signal
 const tool = (name, args, id = 'call-1') => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const assistant = (calls, content = '') => ({ message: { role: 'assistant', content, ...(calls ? { tool_calls: calls } : {}) }, finishReason: calls ? 'tool_calls' : 'stop' });
 const host = {
+  Channel: class {},
   async invoke(name) { commands.push(name); const exitCode = Array.isArray(commandExit) ? commandExit.shift() : commandExit; return { stdout: exitCode ? '' : 'passed', stderr: exitCode ? 'test failed' : '', exitCode, timedOut: false }; },
 };
 const api = { async agentReady() {}, async agentCompletion(model, messages, tools, signal, onStats, onAdjustment, requireTool) {
@@ -57,11 +58,17 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
 const conversationModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/features/agent/conversation.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: conversationModule.exports, module: conversationModule, TextEncoder });
 const { conversationContext, summarizeAgentRun } = conversationModule.exports;
+const streamModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/features/agent/streaming.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: streamModule.exports, module: streamModule });
+const streamingModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/features/agent/streaming.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: streamingModule.exports, module: streamingModule, crypto: webcrypto, performance, TextDecoder });
 const moduleObject = { exports: {} };
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
   module: moduleObject, exports: moduleObject.exports, crypto: webcrypto, DOMException,
   window: { __TAURI_INTERNALS__: {}, dispatchEvent() {} }, Event, CustomEvent: class extends Event {},
   require(name) {
+    if (name === './streaming') return streamModule.exports;
+    if (name === './streaming') return streamingModule.exports;
     if (name === './contextBudget') return budgetModule.exports;
     if (name === './conversation') return conversationModule.exports;
     if (name === '../../api') return { api };
@@ -476,5 +483,25 @@ function options(controller = new AbortController()) { return { model: 'local', 
   reset([]);
   requests = [[], []]; replies = [assistant(null, 'printed tool JSON')];
   await assert.rejects(probeAgentModel('bad-model', new AbortController().signal), /구조화 도구 호출 검사에 실패/);
+  reset([assistant([tool('run_project_command', { command: 'node test.cjs' })]), assistant(null, 'validated')]);
+  let announce, release;
+  const started = new Promise(resolve => { announce = resolve; });
+  const commandGate = new Promise(resolve => { release = resolve; });
+  const originalInvoke = host.invoke;
+  host.invoke = async (name, args) => {
+    commands.push(name);
+    args.onOutput.onmessage({ stream: 'stdout', text: 'before process exit' });
+    announce();
+    await commandGate;
+    return { stdout: 'before process exit\nafter process exit', stderr: '', exitCode: 0, timedOut: false };
+  };
+  approved = true;
+  const streamedCommand = runCodingAgent({ ...options(), allowCommands: true });
+  await started;
+  assert.ok(events.some(event => event.kind === 'stream' && event.streamState === 'receiving' && /before process exit/.test(event.text)), 'native channel output is visible before invoke completes');
+  release();
+  await streamedCommand;
+  host.invoke = originalInvoke;
+  assert.ok(events.some(event => event.kind === 'stream' && event.streamState === 'received' && /after process exit/.test(event.text)));
   console.log('coding agent: model round-trip, edits, unread-file rejection, shell approval, cancellation, false-success rejection passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -38,7 +38,7 @@ export function saveAgentHistory(record: AgentHistory): Promise<void> {
   const snapshot: AgentHistory = {
     id: record.id, task: record.task, model: record.model, scope: record.scope, mode: record.mode, projectPath: record.projectPath,
     created: record.created, updated: record.updated, status: record.status, stats: record.stats && { ...record.stats },
-    events: record.events.map(({ kind, text, name, before, after, timestamp }) => ({ kind, text, name, before, after, timestamp })),
+    events: record.events.map(({ kind, text, name, before, after, timestamp, streamId, streamState }) => ({ kind, text, name, before, after, timestamp, streamId, streamState })),
   };
   return mutate(store => { store.put(snapshot); });
 }
@@ -53,7 +53,7 @@ export async function loadAgentHistory(): Promise<AgentHistory[]> {
   return new Promise((resolve, reject) => {
     const request = database.transaction('tasks').objectStore('tasks').getAll();
     request.onsuccess = () => resolve((request.result as AgentHistory[])
-      .map(record => ({ ...record, status: record.status === 'running' ? 'stopped' as const : record.status }))
+      .map(record => ({ ...record, status: record.status === 'running' ? 'stopped' as const : record.status, events: record.events.map(event => event.kind === 'stream' && event.streamState === 'receiving' ? { ...event, streamState: 'interrupted' as const } : event) }))
       .sort((a, b) => b.created - a.created));
     request.onerror = () => reject(request.error);
   });

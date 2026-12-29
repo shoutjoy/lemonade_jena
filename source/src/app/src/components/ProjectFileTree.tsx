@@ -87,7 +87,7 @@ export default function ProjectFileTree(props: Omit<ListingProps, 'directory' | 
     const reveal = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId: string; paths: string[] }>).detail;
       if (detail?.projectId !== props.project.id || !Array.isArray(detail.paths)) return;
-      setRevealPaths(detail.paths);
+      setRevealPaths(previous => [...new Set([...previous, ...detail.paths])].slice(-200));
       setExpanded(true);
     };
     window.addEventListener(PROJECT_FILES_CHANGED, reveal);
@@ -97,7 +97,7 @@ export default function ProjectFileTree(props: Omit<ListingProps, 'directory' | 
   const displayPath = props.project.path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '');
   const rootName = displayPath.split(/[\\/]/).pop() || displayPath;
   return <>
-    <button type="button" className="btn btn--ghost" onClick={() => setCollapse(value => value + 1)}>모든 폴더 접기</button>
+    <button type="button" className="btn btn--ghost" onClick={() => { setRevealPaths([]); setCollapse(value => value + 1); }}>모든 폴더 접기</button>
     <nav aria-label="프로젝트 탐색기">
       <details className="code-workspace__folder code-workspace__root" open={expanded} onToggle={event => {
         if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);

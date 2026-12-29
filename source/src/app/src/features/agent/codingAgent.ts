@@ -1,3 +1,4 @@
+import { agentStreamPreview, type AgentStreamUpdate } from './streaming';
 import { fitAgentContext } from './contextBudget';
 import { conversationContext, type AgentConversationTurn } from './conversation';
 import { api, type ChatMessage, type AgentStats } from '../../api';
@@ -8,19 +9,20 @@ import { codeSelectionPrompt, selectionText, type CodeSelection } from '../chatH
 import { validateFiles } from '../chatHistory/generatedFiles';
 import { PROJECT_FILES_CHANGED, listProjectFiles, readProjectFile, writeProjectFiles, type Project, type ProjectEdit } from '../chatHistory/projectWorkspace';
 
-export type AgentEvent = { timestamp?: number; kind: 'status' | 'message' | 'tool' | 'change' | 'error'; text: string; name?: string; before?: string; after?: string; selection?: CodeSelection; undoSelection?: CodeSelection };
+export type AgentEvent = { timestamp?: number; kind: 'status' | 'message' | 'tool' | 'change' | 'error' | 'stream'; streamId?: string; streamState?: AgentStreamUpdate['state']; text: string; name?: string; before?: string; after?: string; selection?: CodeSelection; undoSelection?: CodeSelection };
 export type AgentMode = 'edit' | 'review' | 'plan';
 type Call = NonNullable<ChatMessage['tool_calls']>[number];
-type Options = { conversation?: AgentConversationTurn[]; cloud?: CloudSnapshot | null; onStats?: (stats: AgentStats) => void; model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; approveChange?: (description: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };
+type Options = { contextTokens?: number; conversation?: AgentConversationTurn[]; cloud?: CloudSnapshot | null; onStats?: (stats: AgentStats) => void; model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; approveChange?: (description: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };
 const check = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError'); };
 
-function complete(model: string, messages: ChatMessage[], tools: Record<string, unknown>[], signal: AbortSignal, onStats?: (stats: AgentStats) => void, onAdjustment?: (text: string) => void, cloud?: CloudSnapshot | null, requireTool = false) {
+function complete(model: string, messages: ChatMessage[], tools: Record<string, unknown>[], signal: AbortSignal, onStats?: (stats: AgentStats) => void, onAdjustment?: (text: string) => void, cloud?: CloudSnapshot | null, requireTool = false, onEvent?: (event: AgentEvent) => void, contextTokens?: number) {
+  const onStream = onEvent ? (update: AgentStreamUpdate) => onEvent({ kind: 'stream', streamId: update.id, streamState: update.state, name: update.tools.map(tool => tool.function.name).filter(Boolean).join(', ') || '모델 답변', text: agentStreamPreview(update) }) : undefined;
   if (cloud) {
     const fitted = fitAgentContext(messages, tools, cloud.profile.contextTokens, cloud.profile.maxOutputTokens);
     if (fitted.removed) onAdjustment?.('컨텍스트 확보를 위해 도구 기록과 큰 결과를 축약했습니다.');
     messages = fitted.messages;
   }
-  return cloud ? requestCloudCompletion(cloud, messages, signal, tools, onStats, false, undefined, requireTool) : api.agentCompletion(model, messages, tools, signal, onStats, onAdjustment, requireTool);
+  return cloud ? requestCloudCompletion(cloud, messages, signal, tools, onStats, false, undefined, requireTool, onStream) : api.agentCompletion(model, messages, tools, signal, onStats, onAdjustment, requireTool, onStream, contextTokens);
 }
 
 function callsOf(message: ChatMessage): Call[] {
@@ -35,9 +37,9 @@ function callsOf(message: ChatMessage): Call[] {
   return calls;
 }
 
-export async function probeAgentModel(model: string, signal: AbortSignal, onStats?: (stats: AgentStats) => void, cloud?: CloudSnapshot | null, onStatus?: (text: string) => void): Promise<string> {
+export async function probeAgentModel(model: string, signal: AbortSignal, onStats?: (stats: AgentStats) => void, cloud?: CloudSnapshot | null, onStatus?: (text: string) => void, contextTokens?: number): Promise<string> {
   check(signal);
-  if (!cloud) await api.agentReady(signal, model, onStatus);
+  if (!cloud) await api.agentReady(signal, model, onStatus, contextTokens);
   check(signal);
   const challenge = crypto.randomUUID();
   const tools = [{ type: 'function', function: { name: 'agent_capability_check', description: 'Return the supplied challenge unchanged.', parameters: { type: 'object', properties: { challenge: { type: 'string' } }, required: ['challenge'], additionalProperties: false } } }];
@@ -45,7 +47,7 @@ export async function probeAgentModel(model: string, signal: AbortSignal, onStat
     { role: 'system', content: 'Call agent_capability_check with the user challenge using a structured tool call. After the tool returns, reply only with the receipt from its result. Do not print tool JSON as text.' },
     { role: 'user', content: challenge },
   ];
-  const first = await complete(model, messages, tools, signal, onStats, undefined, cloud, true);
+  const first = await complete(model, messages, tools, signal, onStats, undefined, cloud, true, undefined, contextTokens);
   check(signal);
   const calls = callsOf(first.message);
   if (calls.length !== 1 || calls[0].function.name !== 'agent_capability_check' || JSON.parse(calls[0].function.arguments).challenge !== challenge) {
@@ -53,7 +55,7 @@ export async function probeAgentModel(model: string, signal: AbortSignal, onStat
   }
   const receipt = `verified-${crypto.randomUUID()}`;
   messages.push(first.message, { role: 'tool', tool_call_id: calls[0].id, content: JSON.stringify({ receipt }) });
-  const second = await complete(model, messages, tools, signal, onStats, undefined, cloud);
+  const second = await complete(model, messages, tools, signal, onStats, undefined, cloud, false, undefined, contextTokens);
   check(signal);
   if (callsOf(second.message).length || typeof second.message.content !== 'string'
     || !second.message.content.includes(receipt) || second.message.content.length > receipt.length + 80) throw new Error('도구 결과를 읽고 이어서 응답하는 검사에 실패했습니다. 다른 도구 호출 지원 모델 또는 백엔드를 선택하세요.');
@@ -83,7 +85,7 @@ async function runSelectedAgent(options: Options, selection: CodeSelection): Pro
   for (let turn = 0; turn < 12; turn++) {
     check(signal);
     onEvent({ kind: 'status', text: `선택 영역 ${selection.name} · ${turn + 1}/12단계` });
-    const { message } = await complete(model, messages, tools, signal, onStats, text => onEvent({ kind: 'status', text }), options.cloud);
+    const { message } = await complete(model, messages, tools, signal, onStats, text => onEvent({ kind: 'status', text }), options.cloud, false, onEvent, options.contextTokens);
     check(signal);
     const calls = callsOf(message);
     if (typeof message.content === 'string' && message.content.trim()) onEvent({ kind: 'message', text: message.content });
@@ -127,7 +129,7 @@ export async function runCodingAgent(options: Options): Promise<void> {
   if (selection) await createSelectionAgent(selection).verify();
   if (!project && !selection) throw new Error('프로젝트 폴더 또는 편집기 선택 영역을 지정하세요.');
   onEvent({ kind: 'status', text: '모델의 실제 도구 호출과 후속 응답을 검사합니다.' });
-  onEvent({ kind: 'status', text: await probeAgentModel(model, signal, onStats, options.cloud, text => onEvent({ kind: 'status', text })) });
+  onEvent({ kind: 'status', text: await probeAgentModel(model, signal, onStats, options.cloud, text => onEvent({ kind: 'status', text }), options.contextTokens) });
   if (selection) return runSelectedAgent(options, selection);
   if (!project) throw new Error('프로젝트 폴더를 선택하세요.');
   const targetFile = options.targetFile ? validateFiles([{ name: options.targetFile, content: '' }])[0].name : undefined;
@@ -187,21 +189,34 @@ export async function runCodingAgent(options: Options): Promise<void> {
       const approved = await approveCommand(args.command);
       check(signal);
       if (!approved) { declinedCommand = true; return JSON.stringify({ error: '사용자가 명령 실행을 거절했습니다. 다시 요청하지 말고 다른 검증 방법 또는 미검증 상태를 보고하세요.' }); }
-      const { invoke } = await import('@tauri-apps/api/core');
+      const { invoke, Channel } = await import('@tauri-apps/api/core');
       const runId = crypto.randomUUID();
+      let stdout = '', stderr = '';
+      let commandFinished = false;
+      const report = (streamState: AgentStreamUpdate['state']) => onEvent({ kind: 'stream', streamId: `command-${runId}`, streamState, name: '명령 출력', text: `${args.command}\n\nstdout:\n${stdout.slice(-28000)}\n\nstderr:\n${stderr.slice(-28000)}` });
+      const onOutput = new Channel<{ stream: string; text: string }>();
+      onOutput.onmessage = output => {
+        if (signal.aborted || commandFinished) return;
+        if (output.stream === 'stdout') stdout = output.text;
+        if (output.stream === 'stderr') stderr = output.text;
+        report('receiving');
+      };
       const cancel = () => { void invoke('cancel_project_command', { runId }).catch(() => undefined); };
       signal.addEventListener('abort', cancel, { once: true });
       try {
         check(signal);
-        const result = await invoke<{ stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; cancelled?: boolean }>('run_project_command', { id: project.id, command: args.command, runId });
+        report('receiving');
+        const result = await invoke<{ stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; cancelled?: boolean }>('run_project_command', { id: project.id, command: args.command, runId, onOutput });
         check(signal);
+        commandFinished = true;
+        stdout = result.stdout; stderr = result.stderr; report('received');
         if (result.cancelled) throw new DOMException('명령 실행이 취소되었습니다.', 'AbortError');
         if (result.exitCode !== 0 || result.timedOut) failedCommands.add(args.command.trim());
         else { failedCommands.delete(args.command.trim()); successfulCommands++; verifiedRevision = revision; }
         failedCommand = failedCommands.size > 0;
         onEvent({ kind: 'tool', text: `${args.command}\n종료 코드: ${result.exitCode} · 시간 초과: ${result.timedOut}\n${result.stdout}\n${result.stderr}` });
         return JSON.stringify({ ...result, stdout: result.stdout.slice(0, 6000), stderr: result.stderr.slice(0, 6000), outputTruncated: result.stdout.length > 6000 || result.stderr.length > 6000 });
-      } finally {
+      } catch (error) { commandFinished = true; report('interrupted'); throw error; } finally {
         signal.removeEventListener('abort', cancel);
         try {
           const listing = await listProjectFiles(project);
@@ -296,7 +311,7 @@ export async function runCodingAgent(options: Options): Promise<void> {
     if (implementing) onEvent({ kind: 'status', text: '준비 작업 반복 감지 · 실제 소스 파일 생성 단계로 전환합니다.' });
     let message: ChatMessage;
     try {
-      ({ message } = await complete(model, messages, turnTools, signal, onStats, text => onEvent({ kind: 'status', text }), options.cloud, bootstrapping || implementing || (outputRepairs > 0 && !hasDeliverable() && !declinedEdit) || (completionRepairs > 0 && !readOnly && !hasDeliverable() && (creating || successfulCommands === 0) && !declinedEdit)));
+      ({ message } = await complete(model, messages, turnTools, signal, onStats, text => onEvent({ kind: 'status', text }), options.cloud, bootstrapping || implementing || (outputRepairs > 0 && !hasDeliverable() && !declinedEdit) || (completionRepairs > 0 && !readOnly && !hasDeliverable() && (creating || successfulCommands === 0) && !declinedEdit), onEvent, options.contextTokens));
     } catch (error) {
       check(signal);
       if (!readOnly && !declinedEdit && (error as Error)?.name === 'AgentOutputLimitError' && outputRepairs++ < 3) {
@@ -358,7 +373,7 @@ export async function runCodingAgent(options: Options): Promise<void> {
   throw new Error('48단계 한도에 도달했습니다. 저장된 변경과 미완료 작업을 확인하세요.');
 }
 
-export async function runCodingWorkflow(options: Options & { plan?: { model: string; cloud: CloudSnapshot | null } }): Promise<void> {
+export async function runCodingWorkflow(options: Options & { plan?: { model: string; cloud: CloudSnapshot | null; contextTokens?: number } }): Promise<void> {
   let task = options.task;
   if (options.mode === 'edit' && options.plan) {
     const planOutput: string[] = [];
