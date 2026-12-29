@@ -136,6 +136,65 @@ async function mockModel(page: Page) {
   ] } }));
 }
 
+test('Agent folder picker stays enabled during work and submitted jobs keep their original folder', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  await page.addInitScript(() => {
+    const host = window as any;
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__folderPicks = 0;
+    host.__writeProjects = [];
+    host.__TAURI_INTERNALS__.invoke = async (name: string, args: any = {}) => {
+      if (name === 'select_project') {
+        host.__folderPicks++;
+        return new Promise(resolve => { host.__chooseFolder = resolve; });
+      }
+      if (name === 'write_project_files') host.__writeProjects.push(args.id);
+      return invoke(name, args);
+    };
+  });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let started = false;
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const task = body.messages[1].content;
+    const results = body.messages.filter((item: any) => item.role === 'tool');
+    const probe = body.tools.some((item: any) => item.function.name === 'agent_capability_check');
+    const call = (name: string, args: unknown) => ({ id: 'folder-test', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    if (!probe && !results.length && task === 'first task') { started = true; await gate; }
+    const message = probe ? results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: task })] }
+      : results.length ? { role: 'assistant', content: 'saved' }
+        : { role: 'assistant', tool_calls: [call('create_project_file', { name: task === 'first task' ? 'first.py' : 'second.py', content: 'print(42)' })] };
+    await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  const picker = page.getByRole('button', { name: 'Agent 작업 폴더 열기', exact: true });
+  await agent.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
+  await page.getByLabel('작업 명령', { exact: true }).fill('first task');
+  await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
+  await expect.poll(() => started).toBe(true);
+  await expect(picker).toBeEnabled();
+  await picker.click();
+  await expect(picker).toBeEnabled();
+  await picker.click();
+  expect(await page.evaluate(() => (window as any).__folderPicks)).toBe(1);
+  await page.evaluate(() => (window as any).__chooseFolder({ id: 'next-project', path: 'C:\\Next Project' }));
+  await expect(agent.getByRole('region', { name: '실행 범위와 명령 설정' })).toContainText('Next Project');
+  await picker.click();
+  await page.evaluate(() => (window as any).__chooseFolder(null));
+  await expect(picker).toBeEnabled();
+  release();
+  await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
+  expect(await page.evaluate(() => (window as any).__writeProjects)).toEqual(['test-project']);
+  await page.getByLabel('작업 명령', { exact: true }).fill('second task');
+  await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
+  await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(2);
+  expect(await page.evaluate(() => (window as any).__writeProjects)).toEqual(['test-project', 'next-project']);
+});
+
 async function nativeProject(page: Page, initialFiles: Record<string, string> = {}) {
   await page.addInitScript((initialFiles) => {
     const host = window as unknown as Record<string, any>;

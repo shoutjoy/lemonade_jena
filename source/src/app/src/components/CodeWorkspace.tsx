@@ -74,6 +74,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const resizeStart = useRef<{ x: number; width: number; containerWidth: number } | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const choosingAgentFolder = useRef(false);
   const [mode, setMode] = useState<'code' | 'edit' | 'preview'>('code');
   const [documentZoom, setDocumentZoom] = useState(100);
   const [wrap] = useWordWrap();
@@ -360,6 +361,19 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const run = async (action: () => Promise<void>) => {
     setBusy(true); setStatus('');
     try { await action(); } catch (error) { setStatus(String(error)); } finally { setBusy(false); }
+  };
+  const chooseAgentFolder = async () => {
+    if (choosingAgentFolder.current) return;
+    choosingAgentFolder.current = true;
+    setStatus('Agent 작업 폴더를 선택하세요.');
+    try {
+      const chosen = await selectProject('agent');
+      if (chosen) {
+        setProject(chosen, 'agent');
+        setStatus('Agent 작업 폴더를 연결했습니다. 이미 제출한 작업은 기존 폴더에서 계속하고, 새 요청부터 선택한 폴더를 사용합니다.');
+      } else setStatus('폴더 선택을 취소했습니다.');
+    } catch (error) { setStatus(String(error)); }
+    finally { choosingAgentFolder.current = false; }
   };
   const addTab = (file: GeneratedFile, source: FileTab['source'], fileProject?: Project, isNew = false, group?: number) => {
     const existing = tabsRef.current.find(tab => tab.name === file.name && tab.source === source && tab.project?.id === fileProject?.id && (source === 'project' || (tab.group === group && tab.original === file.content)));
@@ -665,7 +679,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
         </section>
         <button type="button" className="btn btn--ghost" title="현재 펼쳐진 Explorer의 파일·폴더 경로를 표시 순서대로 복사합니다. 접힌 폴더 내부와 아직 불러오지 않은 항목은 제외합니다." onClick={() => void copyExplorer()}>Explorer 목록 복사</button>
         {native && <div className="code-workspace__project-actions">
-          <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { const chosen = await selectProject(assistantTarget); if (chosen) { setProject(chosen, assistantTarget); setStatus(`${scopeLabel} 폴더를 연결했습니다. 다른 작업 공간의 폴더는 변경되지 않습니다.`); } })}>{scopeLabel} 폴더 열기</button>
+          <button type="button" className="btn btn--ghost" disabled={assistantTarget !== 'agent' && locked} onClick={() => assistantTarget === 'agent' ? void chooseAgentFolder() : void run(async () => { const chosen = await selectProject(assistantTarget); if (chosen) { setProject(chosen, assistantTarget); setStatus(`${scopeLabel} 폴더를 연결했습니다. 다른 작업 공간의 폴더는 변경되지 않습니다.`); } })}>{scopeLabel} 폴더 열기</button>
           {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(() => disconnectProject(assistantTarget))}>{scopeLabel} 폴더 연결 해제</button>}
         </div>}
         <div className="code-workspace__file-heading"><strong>파일 보기 · 편집</strong><small>파일 열기와 Agent 편집 대상 지정은 별개입니다.</small></div>
