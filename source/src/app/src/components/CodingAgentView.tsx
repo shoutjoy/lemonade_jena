@@ -221,6 +221,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
   const effectiveModel = cloud?.profile.model || model;
   const [allowCommands, setAllowCommands] = useState(true);
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('partial');
+  const activeApprovalMode = useRef<ApprovalMode | null>(null);
   const [notice, setNotice] = useState('');
   const [runInfo, setRunInfo] = useState<{ model: string; scope: string; task: string; created: number }>();
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -332,10 +333,18 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     approval.current = null;
     setPending(null);
   };
+  const changeApprovalMode = (value: ApprovalMode) => {
+    setApprovalMode(value);
+    if (controller.current) activeApprovalMode.current = value;
+    const waiting = approval.current;
+    if (waiting && (value === 'auto' || (value === 'partial' && waiting.kind === 'change'))) decide(true);
+  };
   const execute = async (job?: QueuedTask) => {
     if (controller.current) return;
     const checkOnly = !job;
     const config = job || { model: effectiveModel, cloud, contextTokens, project, targetFile, selection, mode, allowCommands, approvalMode };
+    activeApprovalMode.current = config.approvalMode;
+    setApprovalMode(config.approvalMode);
     const submittedTask = job?.task || '';
     const { model: runModel, project: runProject, targetFile: runTarget, selection: runSelection, mode: runMode, allowCommands: runCommands, cloud: runCloud } = config;
     const scope = runSelection ? `${runSelection.name} ${runSelection.startLine}~${runSelection.endLine}줄` : runTarget || runProject?.path || '';
@@ -373,7 +382,8 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     };
     const requestApproval = (kind: 'command' | 'change', command: string): Promise<boolean> => {
       if (active.signal.aborted || !mounted.current) return Promise.resolve(false);
-      if (config.approvalMode === 'auto' || (config.approvalMode === 'partial' && kind === 'change')) {
+      const permission = activeApprovalMode.current ?? config.approvalMode;
+      if (permission === 'auto' || (permission === 'partial' && kind === 'change')) {
         recordEvent({ kind: 'status', text: `자동 승인 · ${kind === 'command' ? command : '파일 편집'}` });
         return Promise.resolve(true);
       }
@@ -420,6 +430,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       approval.current?.resolve(false);
       approval.current = null;
       controller.current = null;
+      activeApprovalMode.current = null;
       if (mounted.current) { setBusy(false); setPending(null); }
       onBusyChange(false);
     }
@@ -634,16 +645,17 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     <div className="coding-agent__composer" data-dock={dock} role="region" aria-label="Agent 작업">
     <section className="coding-agent__scope-card" data-scope={selection ? 'selection' : targetFile ? 'file' : project ? 'folder' : 'empty'} aria-label="실행 범위와 명령 설정">
       <div className="coding-agent__scope-heading"><strong>{selection ? '선택 영역만 수정' : targetFile ? '지정 파일만 수정' : project ? '폴더 전체 작업' : '작업 폴더 미연결'}</strong><span>{executionMode === 'edit' ? '구현·수정' : '읽기 전용'}</span><button type="button" className="btn btn--ghost coding-agent__scope-toggle" aria-expanded={!scopeCollapsed} aria-controls="coding-agent-scope-settings" aria-label={scopeCollapsed ? '실행 범위와 명령 설정 펼치기' : '실행 범위와 명령 설정 접기'} onClick={() => setScopeCollapsed(value => !value)}>{scopeCollapsed ? '▸ 펼치기' : '▾ 접기'}</button></div>
-      <div id="coding-agent-scope-settings" className="coding-agent__scope-settings" hidden={scopeCollapsed}>
-      <div className="coding-agent__scope-path">{selection ? `${selection.name} · ${selection.startLine}~${selection.endLine}줄` : targetFile || project?.path || '왼쪽의 Agent 작업 폴더 열기로 폴더를 연결하세요.'}</div>
-      {!targetFile && !selection && <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => { if (settingsRef.current) settingsRef.current.open = true; requestAnimationFrame(() => document.getElementById('coding-agent-file')?.focus()); }}>파일 하나만 지정…</button>}
-      {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('폴더 전체 작업으로 전환했습니다.'); }}>폴더 전체로 전환</button>}
-      <label className="coding-agent__permission-mode">권한 승인 방식 <select aria-label="권한 승인 방식" aria-describedby="coding-agent-permission-description" value={approvalMode} disabled={busy} onChange={event => setApprovalMode(event.target.value as ApprovalMode)}>
+      <label className="coding-agent__permission-mode">권한 승인 방식 <select aria-label="권한 승인 방식" aria-describedby="coding-agent-permission-description" value={approvalMode} onChange={event => changeApprovalMode(event.target.value as ApprovalMode)}>
         <option value="auto">자동 승인</option>
         <option value="partial">중요한 것만 승인</option>
         <option value="ask">승인</option>
       </select></label>
       <p id="coding-agent-permission-description" className="coding-agent__permission-description">{approvalDescriptions[approvalMode]}</p>
+      <div id="coding-agent-scope-settings" className="coding-agent__scope-settings" hidden={scopeCollapsed}>
+      <div className="coding-agent__scope-path">{selection ? `${selection.name} · ${selection.startLine}~${selection.endLine}줄` : targetFile || project?.path || '왼쪽의 Agent 작업 폴더 열기로 폴더를 연결하세요.'}</div>
+      {!targetFile && !selection && <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => { if (settingsRef.current) settingsRef.current.open = true; requestAnimationFrame(() => document.getElementById('coding-agent-file')?.focus()); }}>파일 하나만 지정…</button>}
+      {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('폴더 전체 작업으로 전환했습니다.'); }}>폴더 전체로 전환</button>}
+
       <label className="coding-agent__command-toggle"><input type="checkbox" checked={allowCommands} disabled={busy || executionMode !== 'edit' || Boolean(targetFile || selection)} onChange={event => setAllowCommands(event.target.checked)} /> 명령 실행 허용 <strong>{executionMode !== 'edit' || targetFile || selection ? '현재 범위에서 사용 불가' : allowCommands ? '켜짐' : '꺼짐'}</strong></label>
       </div>
     </section>
@@ -713,6 +725,10 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </form>
     {pending && <section className="coding-agent__approval" aria-labelledby="coding-agent-approval-title" role="alert">
       <h2 id="coding-agent-approval-title">{pending.kind === 'command' ? '명령 실행 승인' : '파일 편집 승인'}</h2>
+      <div className="coding-agent__approval-modes" role="group" aria-label="현재 작업 승인 방식">
+        {([['auto', '자동 승인'], ['partial', '중요한 것만 승인'], ['ask', '승인']] as const).map(([value, label]) => <button key={value} type="button" className="btn btn--ghost" aria-pressed={approvalMode === value} title={approvalDescriptions[value]} onClick={() => changeApprovalMode(value)}>{label}</button>)}
+      </div>
+      <p>{approvalDescriptions[approvalMode]} 자동 승인을 선택하면 대기 중인 요청부터 바로 진행합니다.</p>
       <p>시작 폴더: {pending.projectPath}</p>
       <WrappedPre>{pending.command}</WrappedPre>
       <p>{pending.kind === 'command' ? '셸 명령은 현재 사용자 권한으로 실행되며 프로젝트 밖의 파일이나 네트워크에도 접근할 수 있습니다. 내용을 확인한 후 승인하세요.' : '위 파일 내용 또는 선택 영역 변경을 확인한 후 승인하세요.'}</p>

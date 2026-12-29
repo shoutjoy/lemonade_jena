@@ -105,6 +105,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const tab = tabs.find(file => file.id === activeId);
+  const navigationLocked = busy || streamingTab !== null;
   const locked = disabled || busy || streamingTab !== null || Boolean(tab && !histories.current.has(tab.id));
   const native = Boolean(window.__TAURI_INTERNALS__);
   const isHtml = Boolean(tab && /\.html?$/i.test(tab.name));
@@ -387,7 +388,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     const content = await readProjectFile(selected, name);
     setTabs(current => current.map(file => file.project?.id === selected.id && file.name === name && !dirty(file) ? { ...file, content, original: content } : file));
     addTab({ name, content }, 'project', selected);
-    setMode('edit');
+    setMode(disabled ? 'code' : 'edit');
   };
   const save = async () => {
     if (!tab) return;
@@ -660,7 +661,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') { event.preventDefault(); event.stopPropagation(); if (!locked) void run(importSelection); }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); if (!locked) void run(save); }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); if (!locked) inputRef.current?.click(); }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); if (!navigationLocked) inputRef.current?.click(); }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'w') { event.preventDefault(); if (tab && !locked) closeTab(tab); }
   }}>
     <header><div><strong>{scopeLabel} · Explorer</strong><small data-copy-path={project?.path} tabIndex={project ? 0 : undefined} title={project?.path}>{project?.path || (assistantTarget === 'chat' ? 'Chat에서 생성한 파일 · Agent 폴더와 별도' : 'Agent 작업 폴더를 선택하세요')}</small></div><button type="button" className="btn btn--ghost" onClick={() => setOpen(false)} aria-label="코드 작업실 닫기">닫기</button></header>
@@ -686,7 +687,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
           {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(() => disconnectProject(assistantTarget))}>{scopeLabel} 폴더 연결 해제</button>}
         </div>}
         <div className="code-workspace__file-heading"><strong>파일 보기 · 편집</strong><small>파일 열기와 Agent 편집 대상 지정은 별개입니다.</small></div>
-        <button type="button" className="btn btn--ghost code-workspace__open-file" disabled={locked} onClick={() => inputRef.current?.click()}>내 파일 열기</button>
+        <button type="button" className="btn btn--ghost code-workspace__open-file" disabled={navigationLocked} onClick={() => inputRef.current?.click()}>내 파일 열기</button>
         <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(async () => { setBackups((await listHistories()).filter(saved => assistantTarget === 'chat' ? saved.key.startsWith('chat:') || saved.key.startsWith('document:') : saved.key.startsWith('agent:') || saved.key.startsWith('project:'))); })}>보관된 편집 복구</button>
         {backups && <div className="code-workspace__backups"><button type="button" className="btn btn--ghost" onClick={() => setBackups(null)}>복구 목록 닫기</button>{backups.length === 0 && <p>보관된 이력이 없습니다.</p>}{backups.map(saved => <button key={saved.key} type="button" className="code-workspace__file" disabled={locked} title={saved.key} onClick={() => {
           addTab({ name: saved.name, content: saved.content }, 'generated', undefined, true, ++nextGroup);
@@ -709,7 +710,7 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
             setMode('code');
           });
         }} />
-        {project ? <ProjectFileTree key={project.id} project={project} disabled={locked} visible={open && visible && explorerOpen} active={canWriteProject ? tab?.name : undefined} onError={setStatus} onOpen={name => void run(() => readProject(name, project))} /> : <><p>{scopeLabel} 폴더를 열면 이 공간에서만 파일을 수정·저장합니다.</p>{tabs.length > 0 && <FileTree paths={[...new Set(tabs.map(file => file.name))]} directories={[]} disabled={locked} active={tab?.name} onOpen={name => { const file = [...tabs].reverse().find(file => file.name === name); if (file) { setActiveId(file.id); setEditorOpen(true); setMode('edit'); } }} />}</>}
+        {project ? <ProjectFileTree key={project.id} project={project} disabled={navigationLocked} visible={open && visible && explorerOpen} active={canWriteProject ? tab?.name : undefined} onError={setStatus} onOpen={name => void run(() => readProject(name, project))} /> : <><p>{scopeLabel} 폴더를 열면 이 공간에서만 파일을 수정·저장합니다.</p>{tabs.length > 0 && <FileTree paths={[...new Set(tabs.map(file => file.name))]} directories={[]} disabled={navigationLocked} active={tab?.name} onOpen={name => { const file = [...tabs].reverse().find(file => file.name === name); if (file) { setActiveId(file.id); setEditorOpen(true); setMode('edit'); } }} />}</>}
         {project && <div className="code-workspace__new-file"><label>새 폴더 경로<input aria-label="새 프로젝트 하위 폴더" value={folderName} disabled={locked} placeholder="예: src/components" onChange={event => setFolderName(event.target.value)} /></label><button type="button" className="btn btn--ghost" disabled={locked || !folderName.trim()} onClick={() => void run(async () => { await createProjectDirectory(project, folderName.trim()); setFolderName(''); setStatus('프로젝트 안에 새 폴더를 만들었습니다.'); })}>새 폴더 만들기</button></div>}
         <div className="code-workspace__new-file"><label>새 파일 경로<input aria-label="새 코드 파일 경로" placeholder="src/main.py" value={newName} disabled={locked} onChange={event => setNewName(event.target.value)} /></label><button type="button" className="btn btn--ghost" disabled={locked || !newName.trim()} onClick={() => {
           try { const file = validateFiles([{ name: newName.trim(), content: '' }])[0]; addTab(file, project ? 'project' : 'generated', project || undefined, true); setMode('edit'); setNewName(''); } catch (error) { setStatus(String(error)); }

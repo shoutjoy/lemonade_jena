@@ -17,6 +17,7 @@ test('Agent shows folder scope and command permission without opening settings, 
   await expect(scope.getByRole('button', { name: '실행 범위와 명령 설정 펼치기', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await expect(scope.getByRole('checkbox', { name: /명령 실행 허용/ })).toBeHidden();
   await expect(scope.getByText('폴더 전체 작업', { exact: true })).toBeVisible();
+  await expect(scope.getByLabel('권한 승인 방식', { exact: true })).toBeVisible();
   await page.reload();
   await expect(scope.getByRole('checkbox', { name: /명령 실행 허용/ })).toBeHidden();
   await scope.getByRole('button', { name: '실행 범위와 명령 설정 펼치기', exact: true }).focus();
@@ -137,7 +138,7 @@ async function mockModel(page: Page) {
 }
 
 test('Agent folder picker stays enabled during work and submitted jobs keep their original folder', async ({ page }) => {
-  await nativeProject(page);
+  await nativeProject(page, { 'doc2pdf.py': 'print(42)', 'requirements.txt': 'pypandoc' });
   await mockModel(page);
   await page.addInitScript(() => {
     const host = window as any;
@@ -179,6 +180,18 @@ test('Agent folder picker stays enabled during work and submitted jobs keep thei
   await page.getByLabel('작업 명령', { exact: true }).fill('first task');
   await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
   await expect.poll(() => started).toBe(true);
+  const workspace = page.locator('.code-workspace').filter({ has: page.getByRole('button', { name: 'Agent 작업 폴더 열기', exact: true }) });
+  await workspace.locator('.code-workspace__file[title="doc2pdf.py"]').click();
+  await expect(workspace.locator('.code-workspace__source code')).toHaveText('print(42)');
+  await workspace.locator('.code-workspace__file[title="requirements.txt"]').click();
+  await expect(workspace.locator('.code-workspace__source code')).toHaveText('pypandoc');
+  await expect(workspace.getByRole('button', { name: '편집', exact: true })).toBeDisabled();
+  await expect(workspace.getByRole('button', { name: '파일 저장 (Ctrl+S)', exact: true })).toBeDisabled();
+  await expect(workspace.getByRole('button', { name: '내 파일 열기', exact: true })).toBeEnabled();
+  await workspace.press('Control+o');
+  await workspace.locator('input[type=file]').setInputFiles({ name: 'local.txt', mimeType: 'text/plain', buffer: Buffer.from('local file while running') });
+  await expect(workspace.locator('.code-workspace__source code')).toHaveText('local file while running');
+  await expect(agent.getByRole('button', { name: '중지', exact: true })).toBeEnabled();
   await expect(picker).toBeEnabled();
   await expect(explorerButton).toBeEnabled();
   await explorerButton.click();
@@ -1206,7 +1219,7 @@ test('history command actions copy, edit without execution and retry while prese
   await page.screenshot({ path: testInfo.outputPath('history-command-actions.png') });
 });
 
-for (const permission of ['ask', 'partial', 'auto'] as const) {
+for (const permission of ['ask', 'partial', 'auto', 'switch'] as const) {
   test(`Agent permission ${permission} gates writes and commands and reveals nested generated files`, async ({ page }) => {
     await nativeProject(page);
     await page.addInitScript(() => {
@@ -1229,6 +1242,7 @@ for (const permission of ['ask', 'partial', 'auto'] as const) {
           : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] };
       } else if (!results.length) message = { role: 'assistant', tool_calls: [call('create_project_file', { name: 'src/generated/app.py', content: 'print(42)' })] };
       else if (results.length === 1) message = { role: 'assistant', tool_calls: [call('run_project_command', { command: 'Write-Output permission-test' })] };
+      else if (permission === 'switch' && results.length === 2) message = { role: 'assistant', tool_calls: [call('run_project_command', { command: 'Write-Output next-command' })] };
       else message = { role: 'assistant', content: '권한 방식 검증 완료' };
       await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
     });
@@ -1237,25 +1251,34 @@ for (const permission of ['ask', 'partial', 'auto'] as const) {
     const permissions = agent.getByLabel('권한 승인 방식', { exact: true });
     await expect(permissions.locator('option')).toHaveText(['자동 승인', '중요한 것만 승인', '승인']);
     await expect(permissions).toHaveValue('partial');
-    await permissions.selectOption(permission);
+    await permissions.selectOption(permission === 'switch' ? 'ask' : permission);
     await expect(page.locator('#coding-agent-permission-description')).toContainText(permission === 'auto' ? '모두 자동 승인' : permission === 'partial' ? '모든 셸 명령' : '매번 승인');
     await page.getByLabel('작업 명령', { exact: true }).fill('중첩 파일 생성 및 테스트');
     await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
     const approval = page.locator('.coding-agent__approval');
-    if (permission === 'ask') {
+    if (permission === 'ask' || permission === 'switch') {
       await expect(approval).toContainText('파일 편집 승인');
       expect(await page.evaluate(() => (window as any).__agentWrittenFiles)).toEqual({});
-      await approval.getByRole('button', { name: '이 편집 승인', exact: true }).click();
+      if (permission === 'switch') {
+        await expect(permissions).toBeEnabled();
+        await approval.getByRole('button', { name: '중요한 것만 승인', exact: true }).click();
+        await expect(permissions).toHaveValue('partial');
+      } else await approval.getByRole('button', { name: '이 편집 승인', exact: true }).click();
     }
     const explorer = page.locator('#code-workspace-panel-agent');
     await expect(explorer.getByRole('button', { name: /app.py/ })).toBeVisible();
     if (permission !== 'auto') {
       await expect(approval).toContainText('명령 실행 승인');
       expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual([]);
-      await approval.getByRole('button', { name: '이 명령 실행', exact: true }).click();
+      if (permission === 'switch') {
+        await approval.getByRole('button', { name: '승인', exact: true }).click();
+        await expect(approval).toBeVisible();
+        expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual([]);
+        await approval.getByRole('button', { name: '자동 승인', exact: true }).click();
+      } else await approval.getByRole('button', { name: '이 명령 실행', exact: true }).click();
     }
     await expect(agent.locator('.coding-agent__command')).toHaveAttribute('aria-busy', 'false');
-    expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual(['Write-Output permission-test']);
+    expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toEqual(permission === 'switch' ? ['Write-Output permission-test', 'Write-Output next-command'] : ['Write-Output permission-test']);
     expect(await page.evaluate(() => (window as any).__agentWrittenFiles['src/generated/app.py'])).toBe('print(42)');
     await expect(explorer.getByRole('button', { name: /output.txt/ })).toBeVisible();
     await expect(approval).toHaveCount(0);
