@@ -196,6 +196,25 @@ pub(crate) fn root(state: &Projects, id: &str) -> Result<PathBuf, String> {
         .ok_or("프로젝트 폴더를 다시 선택해 주세요.".into())
 }
 
+fn folder_open_path(state: &Projects, id: &str) -> Result<String, String> {
+    let path = root(state, id)?;
+    if !path.is_dir() || path.canonicalize().map_err(error)? != path {
+        return Err("프로젝트 폴더가 없거나 경로가 변경되었습니다. 폴더를 다시 선택하세요.".into());
+    }
+    let path = path.to_string_lossy().into_owned();
+    #[cfg(windows)] {
+        if let Some(unc) = path.strip_prefix(r"\\?\UNC\") { return Ok(format!(r"\\{unc}")); }
+        if let Some(local) = path.strip_prefix(r"\\?\") { return Ok(local.to_string()); }
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub(crate) fn open_project_folder(app: tauri::AppHandle, state: tauri::State<'_, Projects>, id: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_path(folder_open_path(&state, &id)?, None::<&str>).map_err(error)
+}
+
 fn validate_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name.len() > 720
@@ -828,6 +847,19 @@ pub(crate) fn cancel_project_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folder_opener_requires_an_existing_registered_directory() {
+        let state = Projects::default();
+        assert!(folder_open_path(&state, "unknown").is_err());
+        let dir = test_directory("open folder with spaces");
+        let project = register(&state, dir.clone()).unwrap();
+        let path = folder_open_path(&state, &project.id).unwrap();
+        assert!(Path::new(&path).is_dir());
+        #[cfg(windows)]
+        assert!(!path.starts_with(r"\\?\"));
+        remove_test_directory(dir);
+        assert!(folder_open_path(&state, &project.id).is_err());
+    }
     #[tokio::test]
     async fn command_streams_output_before_process_exit() {
         let dir = test_directory("streaming-command");

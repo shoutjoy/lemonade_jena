@@ -58,6 +58,7 @@ async function command<T>(name: string, args?: Record<string, unknown>): Promise
 }
 
 export const selectProject = (scope: WorkspaceScope = 'agent') => command<Project | null>('select_project', scope === 'chat' ? { scope } : undefined);
+export const openProjectFolder = (project: Project) => command<void>('open_project_folder', { id: project.id });
 export const createProjectFolder = (project: Project, name: string, scope: WorkspaceScope = 'agent') => command<Project>('create_project_folder', { id: project.id, name, ...(scope === 'chat' ? { scope } : {}) });
 export const listProjectFiles = (project: Project) => command<{ files: string[]; directories?: string[]; truncated: boolean }>('list_project_files', { id: project.id });
 export const listProjectDirectory = (project: Project, name = '', offset = 0) => command<ProjectDirectoryPage>('list_project_directory', { id: project.id, name, offset });

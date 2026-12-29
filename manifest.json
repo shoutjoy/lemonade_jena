@@ -166,7 +166,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "8BA2A331EDFC777E1E00F2026AD463DE24626D8527FAA0B98EB25D32D03AAED4"
+      "sha256": "3394266627E3CBA6516FFBC48494D967047A38873C86D76173926ADF642ACBAE"
     },
     {
       "path": "bin\\lemonade-app.cmd",
@@ -526,7 +526,7 @@
     },
     {
       "path": "bridge\\LemonadeBridge.exe",
-      "sha256": "37C12E5E70D5A18A024AE4D7BFD5AFE4E2E2CEBE1E119F8EB2F9DE3B1A811CB7"
+      "sha256": "6D77D459FED664439169FBE7DD9ACFB6A151589D1F3438AE804424CCB0749DAF"
     },
     {
       "path": "bridge\\native-host.json",

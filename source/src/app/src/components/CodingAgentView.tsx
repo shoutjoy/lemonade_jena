@@ -17,6 +17,11 @@ import './CodingAgentView.css';
 
 type Props = { isVisible: boolean; currentModel: string | null; serverModels: ModelInfo[]; onBusyChange: (busy: boolean) => void };
 type ApprovalMode = 'ask' | 'partial' | 'auto';
+const approvalDescriptions: Record<ApprovalMode, string> = {
+  auto: '파일 편집과 명령 실행을 모두 자동 승인합니다.',
+  partial: '파일 편집은 자동 승인하고, 외부 파일·네트워크에 접근할 수 있는 모든 셸 명령은 실행 전에 승인받습니다.',
+  ask: '파일 편집과 명령 실행을 매번 승인받습니다.',
+};
 type QueuedTask = { contextTokens: number; plan?: { model: string; cloud: CloudSnapshot | null; contextTokens: number }; approvalMode: ApprovalMode; tabId?: string; cloud: CloudSnapshot | null; id: string; task: string; model: string; project: Project | null; targetFile: string; selection?: CodeSelection; mode: AgentMode; allowCommands: boolean; status: 'waiting' | 'running' | 'done' | 'stopped' | 'error' | 'cancelled' };
 const taskStatus = { waiting: '대기', running: '실행 중', done: '완료', stopped: '중지', error: '오류', cancelled: '취소' };
 const formatExecutionDate = (value: number) => new Date(value).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
@@ -633,12 +638,13 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <div className="coding-agent__scope-path">{selection ? `${selection.name} · ${selection.startLine}~${selection.endLine}줄` : targetFile || project?.path || '왼쪽의 Agent 작업 폴더 열기로 폴더를 연결하세요.'}</div>
       {!targetFile && !selection && <button type="button" className="btn btn--ghost" disabled={busy || !project} onClick={() => { if (settingsRef.current) settingsRef.current.open = true; requestAnimationFrame(() => document.getElementById('coding-agent-file')?.focus()); }}>파일 하나만 지정…</button>}
       {(targetFile || selection) && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTargetFile(''); setFileDraft(''); setSelection(undefined); setNotice('폴더 전체 작업으로 전환했습니다.'); }}>폴더 전체로 전환</button>}
-      <label className="coding-agent__permission-mode">권한 승인 방식 <select aria-label="권한 승인 방식" value={approvalMode} disabled={busy} onChange={event => setApprovalMode(event.target.value as ApprovalMode)}>
-        <option value="ask">매번 승인 · 파일 편집과 명령</option>
-        <option value="partial">부분 승인 · 파일 편집 자동, 명령은 확인</option>
-        <option value="auto">자동 승인 · 파일 편집과 명령</option>
+      <label className="coding-agent__permission-mode">권한 승인 방식 <select aria-label="권한 승인 방식" aria-describedby="coding-agent-permission-description" value={approvalMode} disabled={busy} onChange={event => setApprovalMode(event.target.value as ApprovalMode)}>
+        <option value="auto">자동 승인</option>
+        <option value="partial">중요한 것만 승인</option>
+        <option value="ask">승인</option>
       </select></label>
-      <label className="coding-agent__command-toggle"><input type="checkbox" checked={allowCommands} disabled={busy || executionMode !== 'edit' || Boolean(targetFile || selection)} onChange={event => setAllowCommands(event.target.checked)} /> 승인 후 명령 실행 <strong>{executionMode !== 'edit' || targetFile || selection ? '현재 범위에서 사용 불가' : allowCommands ? '켜짐' : '꺼짐'}</strong></label>
+      <p id="coding-agent-permission-description" className="coding-agent__permission-description">{approvalDescriptions[approvalMode]}</p>
+      <label className="coding-agent__command-toggle"><input type="checkbox" checked={allowCommands} disabled={busy || executionMode !== 'edit' || Boolean(targetFile || selection)} onChange={event => setAllowCommands(event.target.checked)} /> 명령 실행 허용 <strong>{executionMode !== 'edit' || targetFile || selection ? '현재 범위에서 사용 불가' : allowCommands ? '켜짐' : '꺼짐'}</strong></label>
       </div>
     </section>
     {notice && <p className="coding-agent__notice-text" role="status">{notice}</p>}

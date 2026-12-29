@@ -13,7 +13,7 @@ import MarkdownMessage from './MarkdownMessage';
 import { compressSelection, DOCUMENT_EDIT, IMPORT_CODE_SELECTION, IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, REPLACE_CODE_SELECTION, type CodeSelection, type CodeReplacement, type DocumentEdit } from '../features/chatHistory/codeSelection';
 import { validateFiles, saveGeneratedFile, type GeneratedFile } from '../features/chatHistory/generatedFiles';
 import { fileLanguage, htmlPreview, OPEN_CODE_WORKSPACE, CHAT_DOCUMENT_CREATED, PROJECT_FILE_DISCUSSION, AGENT_FILE_TARGET, REQUEST_AGENT_FILE, type OpenCodeRequest } from '../features/chatHistory/codeWorkspace';
-import { createProjectDirectory, disconnectProject, PROJECT_FILES_CHANGED, readProjectFile, restoreRememberedProject, saveFilesToProject, selectProject, setActiveProjectFile, setProject, useProject, writeProjectFiles, type Project } from '../features/chatHistory/projectWorkspace';
+import { createProjectDirectory, disconnectProject, openProjectFolder, PROJECT_FILES_CHANGED, readProjectFile, restoreRememberedProject, saveFilesToProject, selectProject, setActiveProjectFile, setProject, useProject, writeProjectFiles, type Project } from '../features/chatHistory/projectWorkspace';
 import '../styles/hljs-styles.css';
 import './CodeWorkspace.css';
 
@@ -680,6 +680,9 @@ export default function CodeWorkspace({ disabled, visible = true, assistantTarge
         <button type="button" className="btn btn--ghost" title="현재 펼쳐진 Explorer의 파일·폴더 경로를 표시 순서대로 복사합니다. 접힌 폴더 내부와 아직 불러오지 않은 항목은 제외합니다." onClick={() => void copyExplorer()}>Explorer 목록 복사</button>
         {native && <div className="code-workspace__project-actions">
           <button type="button" className="btn btn--ghost" disabled={assistantTarget !== 'agent' && locked} onClick={() => assistantTarget === 'agent' ? void chooseAgentFolder() : void run(async () => { const chosen = await selectProject(assistantTarget); if (chosen) { setProject(chosen, assistantTarget); setStatus(`${scopeLabel} 폴더를 연결했습니다. 다른 작업 공간의 폴더는 변경되지 않습니다.`); } })}>{scopeLabel} 폴더 열기</button>
+          {assistantTarget === 'agent' && <button type="button" className="btn btn--ghost" disabled={!project} title={project ? `Windows 탐색기에서 열기: ${project.path}` : '먼저 Agent 작업 폴더를 연결하세요.'} onClick={() => {
+            if (project) void openProjectFolder(project).then(() => setStatus('작업 폴더를 탐색기에서 열었습니다.')).catch(error => setStatus(`탐색기 열기 실패: ${String(error)}`));
+          }}>탐색기로 열기</button>}
           {project && <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => void run(() => disconnectProject(assistantTarget))}>{scopeLabel} 폴더 연결 해제</button>}
         </div>}
         <div className="code-workspace__file-heading"><strong>파일 보기 · 편집</strong><small>파일 열기와 Agent 편집 대상 지정은 별개입니다.</small></div>

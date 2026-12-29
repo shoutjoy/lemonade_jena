@@ -199,6 +199,7 @@ pub fn run() {
             document_bridge::document_bridge_select_file,
             document_bridge::document_bridge_open_extension,
             project::select_project,
+            project::open_project_folder,
             project::select_chat_export_folder,
             project::restore_chat_export_folder,
             project::create_chat_export_folder,
