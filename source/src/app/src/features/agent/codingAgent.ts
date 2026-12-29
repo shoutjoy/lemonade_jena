@@ -1,4 +1,5 @@
 import { fitAgentContext } from './contextBudget';
+import { conversationContext, type AgentConversationTurn } from './conversation';
 import { api, type ChatMessage, type AgentStats } from '../../api';
 import { requestCloudCompletion, type CloudSnapshot } from '../cloudAI/cloudAI';
 import { buildFileRuntime } from '../../tools/fileTools';
@@ -10,7 +11,7 @@ import { PROJECT_FILES_CHANGED, listProjectFiles, readProjectFile, writeProjectF
 export type AgentEvent = { timestamp?: number; kind: 'status' | 'message' | 'tool' | 'change' | 'error'; text: string; name?: string; before?: string; after?: string; selection?: CodeSelection; undoSelection?: CodeSelection };
 export type AgentMode = 'edit' | 'review' | 'plan';
 type Call = NonNullable<ChatMessage['tool_calls']>[number];
-type Options = { cloud?: CloudSnapshot | null; onStats?: (stats: AgentStats) => void; model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; approveChange?: (description: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };
+type Options = { conversation?: AgentConversationTurn[]; cloud?: CloudSnapshot | null; onStats?: (stats: AgentStats) => void; model: string; project: Project | null; task: string; signal: AbortSignal; onEvent: (event: AgentEvent) => void; approveCommand: (command: string) => Promise<boolean>; approveChange?: (description: string) => Promise<boolean>; targetFile?: string; selection?: CodeSelection; mode?: AgentMode; allowCommands?: boolean };
 const check = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError'); };
 
 function complete(model: string, messages: ChatMessage[], tools: Record<string, unknown>[], signal: AbortSignal, onStats?: (stats: AgentStats) => void, onAdjustment?: (text: string) => void, cloud?: CloudSnapshot | null, requireTool = false) {
@@ -35,6 +36,8 @@ function callsOf(message: ChatMessage): Call[] {
 }
 
 export async function probeAgentModel(model: string, signal: AbortSignal, onStats?: (stats: AgentStats) => void, cloud?: CloudSnapshot | null): Promise<string> {
+  check(signal);
+  if (!cloud) await api.agentReady(signal);
   check(signal);
   const challenge = crypto.randomUUID();
   const tools = [{ type: 'function', function: { name: 'agent_capability_check', description: 'Return the supplied challenge unchanged.', parameters: { type: 'object', properties: { challenge: { type: 'string' } }, required: ['challenge'], additionalProperties: false } } }];
@@ -144,6 +147,12 @@ export async function runCodingAgent(options: Options): Promise<void> {
   const changedFiles = new Set<string>();
   const createdFiles = new Set<string>();
   let successfulCommands = 0;
+  let revision = 0;
+  let verifiedRevision = -1;
+  let validationRepairs = 0;
+  let declinedCommand = false;
+  let failedCommand = false;
+  const failedCommands = new Set<string>();
   let declinedEdit = false;
   const hasDeliverable = () => creatingApp ? [...changedFiles].some(name => sourceFile.test(name)) : changedFiles.size > 0;
 
@@ -156,6 +165,7 @@ export async function runCodingAgent(options: Options): Promise<void> {
     ? ` Current mode is READ ONLY ${mode}. Inspect the code and ${mode === 'plan' ? 'give an implementation plan' : 'review bugs, risks and possible improvements'}. No modifications or shell commands are available. Never claim changes or tests were performed.`
     : !allowCommands || targetFile ? ' No shell command tool is available. Do not claim tests or execution occurred.' : '';
   if (targetFile) messages[0].content += ` The user designated ONLY ${JSON.stringify(targetFile)}. Read and edit only that file. Do not access or change other files. Start by reading the designated file, without listing the project.`;
+  messages[0].content += conversationContext(options.conversation, options.cloud ? 6000 : 2400);
   let actions = 0;
   let failures = 0;
   let idleRounds = 0;
@@ -176,7 +186,7 @@ export async function runCodingAgent(options: Options): Promise<void> {
       if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 8000) throw new Error('명령 문자열이 올바르지 않습니다.');
       const approved = await approveCommand(args.command);
       check(signal);
-      if (!approved) return JSON.stringify({ error: '사용자가 명령 실행을 거절했습니다. 다시 요청하지 말고 다른 검증 방법 또는 미검증 상태를 보고하세요.' });
+      if (!approved) { declinedCommand = true; return JSON.stringify({ error: '사용자가 명령 실행을 거절했습니다. 다시 요청하지 말고 다른 검증 방법 또는 미검증 상태를 보고하세요.' }); }
       const { invoke } = await import('@tauri-apps/api/core');
       const runId = crypto.randomUUID();
       const cancel = () => { void invoke('cancel_project_command', { runId }).catch(() => undefined); };
@@ -186,7 +196,9 @@ export async function runCodingAgent(options: Options): Promise<void> {
         const result = await invoke<{ stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; cancelled?: boolean }>('run_project_command', { id: project.id, command: args.command, runId });
         check(signal);
         if (result.cancelled) throw new DOMException('명령 실행이 취소되었습니다.', 'AbortError');
-        if (result.exitCode === 0 && !result.timedOut) successfulCommands++;
+        if (result.exitCode !== 0 || result.timedOut) failedCommands.add(args.command.trim());
+        else { failedCommands.delete(args.command.trim()); successfulCommands++; verifiedRevision = revision; }
+        failedCommand = failedCommands.size > 0;
         onEvent({ kind: 'tool', text: `${args.command}\n종료 코드: ${result.exitCode} · 시간 초과: ${result.timedOut}\n${result.stdout}\n${result.stderr}` });
         return JSON.stringify({ ...result, stdout: result.stdout.slice(0, 6000), stderr: result.stderr.slice(0, 6000), outputTruncated: result.stdout.length > 6000 || result.stderr.length > 6000 });
       } finally {
@@ -260,6 +272,7 @@ export async function runCodingAgent(options: Options): Promise<void> {
           const saved = await readProjectFile(project, edit.name);
           if (saved !== edit.content) throw new Error(`${edit.name}: 저장 후 읽기 검증에 실패했습니다. 파일을 다시 읽고 확인하세요.`);
         }
+        if (edit.content !== edit.expectedContent) revision++;
         if (!edit.content.trim()) changedFiles.delete(edit.name);
         else if (edit.content !== edit.expectedContent) changedFiles.add(edit.name);
         onEvent({ kind: 'change', name: edit.name, before: snapshots.get(edit.name) ?? '', after: edit.content, text: `${edit.name} 저장 완료` });
@@ -311,7 +324,14 @@ export async function runCodingAgent(options: Options): Promise<void> {
         idleRounds = 3;
         continue;
       }
-      onEvent({ kind: 'status', text: readOnly ? '읽기 전용 분석 완료. 파일과 명령은 변경·실행하지 않았습니다.' : '에이전트 실행 종료. 변경 파일과 검증 결과를 확인하세요.' });
+      const needsValidation = !readOnly && !targetFile && allowCommands && !declinedCommand && (revision > 0 || failedCommand) && (verifiedRevision !== revision || failedCommand);
+      if (needsValidation) {
+        if (validationRepairs++ >= 2) throw new Error('변경 후 검증이 완료되지 않았습니다. 저장된 파일은 유지됩니다. 실패한 명령을 수정하고 테스트·빌드를 다시 실행하세요.');
+        onEvent({ kind: 'status', text: '변경 후 검증 필요 · 테스트 또는 빌드를 요청합니다.' });
+        messages.push({ role: 'user', content: 'Workflow validation: the latest changes have not been validated, or the last command failed. Run an appropriate terminating test/build command now. Inspect project scripts if needed. Repair failures and rerun validation after the final edit. Never claim a working app based only on saved files or an earlier version test. Respect rejected commands.' });
+        continue;
+      }
+      onEvent({ kind: 'status', text: readOnly ? '읽기 전용 분석 완료. 파일과 명령은 변경·실행하지 않았습니다.' : `에이전트 실행 종료 · ${verifiedRevision === revision && !failedCommand ? '검증 명령 성공 (요구사항 전체 충족 보장은 아님)' : '실행 검증 미완료'}. 변경 파일과 검증 결과를 확인하세요.` });
       return;
     }
     const previousChanges = changedFiles.size;

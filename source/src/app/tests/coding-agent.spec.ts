@@ -23,7 +23,7 @@ test('Agent shows folder scope and command permission without opening settings, 
   await page.keyboard.press('Enter');
   await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeVisible();
   await page.keyboard.press('Control+Enter');
-  await expect(agent.locator('.coding-agent__composer .coding-agent__notice-text')).toContainText('작업 명령을 입력');
+  await expect(agent.locator('.coding-agent__composer .coding-agent__notice-text').filter({ hasText: '작업 명령을 입력' })).toContainText('작업 명령을 입력');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('lemonade:agent-file-target', { detail: { name: 'app.js', projectId: 'test-project' } })));
   await expect(scope).toContainText('지정 파일만 수정');
   await expect(scope.getByRole('checkbox', { name: /승인 후 명령 실행/ })).toBeDisabled();
@@ -33,7 +33,7 @@ test('Agent shows folder scope and command permission without opening settings, 
   await page.getByRole('button', { name: 'Agent 작업 폴더 연결 해제', exact: true }).click();
   await page.getByLabel('작업 명령', { exact: true }).fill('폴더 파일을 확인해 줘');
   await page.keyboard.press('Control+Enter');
-  await expect(agent.locator('.coding-agent__composer .coding-agent__notice-text')).toContainText('Agent 작업 폴더를 연결');
+  await expect(agent.locator('.coding-agent__composer .coding-agent__notice-text').filter({ hasText: 'Agent 작업 폴더를 연결' })).toContainText('Agent 작업 폴더를 연결');
 });
 
 test('editor persists granular undo, confirmed baseline and recovery across reload', async ({ page }) => {
@@ -673,6 +673,7 @@ test('submitted commands clear the input, queue in order, support cancellation a
     await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
   });
   await page.goto('/#/agent');
+  await page.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
   const agent = page.locator('.coding-agent');
   const input = page.getByLabel('작업 명령', { exact: true });
   const submitted = agent.getByLabel('제출한 작업');
@@ -762,6 +763,7 @@ for (const outcome of ['stop', 'error']) {
       await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
     });
     await page.goto('/#/agent');
+  await page.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
     const agent = page.locator('.coding-agent');
     const input = page.getByLabel('작업 명령', { exact: true });
     const submitted = agent.getByLabel('제출한 작업');
@@ -830,6 +832,7 @@ test('Agent history persists runs, restores without execution and supports searc
     await route.fulfill({ json: { choices: [{ message, finish_reason: 'tool_calls' in message ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 123, completion_tokens: 45 } } });
   });
   await page.goto('/#/agent');
+  await page.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
   const agent = page.locator('.coding-agent');
   await expect(page.locator('.code-workspace__root > summary')).toContainText('Agent Test Project');
   await page.getByLabel('작업 명령', { exact: true }).fill('히스토리 보존 테스트');
@@ -1101,12 +1104,14 @@ test('history command actions copy, edit without execution and retry while prese
     await route.fulfill({ json: { choices: [{ message, finish_reason: 'tool_calls' in message ? 'tool_calls' : 'stop' }] } });
   });
   await page.goto('/#/agent');
+  await page.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
   const agent = page.locator('.coding-agent');
   const input = page.getByLabel('작업 명령', { exact: true });
   await input.fill('저장한 작업 명령');
   await input.press('Control+Enter');
   await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
   await page.reload();
+  await page.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
   const history = page.getByRole('region', { name: 'Agent 히스토리', exact: true });
   await expect(history).toBeVisible();
   const actions = history.getByRole('group', { name: '작업 명령 동작: 저장한 작업 명령', exact: true });
@@ -1211,6 +1216,7 @@ for (const recover of [true, false]) {
       await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
     });
     await page.goto('/#/agent');
+  await page.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
     const agent = page.locator('.coding-agent');
     await page.getByLabel('작업 명령', { exact: true }).fill('PDF 변환 앱을 만들어줘');
     await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
@@ -1249,7 +1255,7 @@ test('agent and plan are independent checkboxes and an empty selection blocks ex
   await plan.uncheck();
   await page.getByLabel('작업 명령', { exact: true }).fill('파일을 확인해 줘');
   await page.keyboard.press('Control+Enter');
-  await expect(page.locator('.coding-agent__composer .coding-agent__notice-text')).toContainText('agent 또는 plan을 선택');
+  await expect(page.locator('.coding-agent__composer .coding-agent__notice-text').filter({ hasText: 'agent 또는 plan을 선택' })).toContainText('agent 또는 plan을 선택');
   await agent.check();
   await expect(plan).not.toBeChecked();
   await expect(page.locator('.coding-agent__stage-summary')).toContainText('agent만 실행');
@@ -1280,6 +1286,7 @@ test('Agent recovers from truncated creation and saves subsequent chunks', async
     await route.fulfill({ json: { choices: [{ message, finish_reason: finish }] } });
   });
   await page.goto('/#/agent');
+  await page.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
   await page.getByLabel('작업 명령', { exact: true }).fill('Python 앱을 만들어줘');
   await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
   const agent = page.locator('.coding-agent');
@@ -1287,4 +1294,62 @@ test('Agent recovers from truncated creation and saves subsequent chunks', async
   expect(truncated).toBeGreaterThan(0);
   expect(await page.evaluate(() => (window as any).__agentWrittenFiles['src/main.py'])).toBe('def main():\n    print(42)\n\nmain()\n');
   await expect(agent.locator('.coding-agent__timeline')).toContainText('작은 파일 조각');
+});
+
+
+test('Agent continues project conversation in one tab, isolates new work, and restores a saved conversation', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  const contexts: Record<string, string> = {};
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((item: any) => item.role === 'tool');
+    const probe = body.tools.some((item: any) => item.function.name === 'agent_capability_check');
+    const task = body.messages[1].content;
+    const call = (name: string, args: unknown) => ({ id: `${name}-${results.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    let message: any;
+    if (probe) {
+      message = results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+        : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: task })] };
+    } else {
+      if (!results.length) contexts[task] = body.messages[0].content;
+      const followUp = task === 'FOLLOW_UP_THEME';
+      if (!results.length) message = { role: 'assistant', tool_calls: [followUp
+        ? call('read_project_file', { name: 'app.js' })
+        : call('create_project_file', { name: task === 'FIRST_APP' ? 'app.js' : `${task}.js`, content: 'export const theme = "light";' })] };
+      else if (followUp && results.length === 1) message = { role: 'assistant', tool_calls: [call('edit_project_file', { name: 'app.js', oldText: '"light"', newText: '"dark"' })] };
+      else if (results.length === (followUp ? 2 : 1)) message = { role: 'assistant', tool_calls: [call('run_project_command', { command: 'node --check app.js' })] };
+      else message = { role: 'assistant', content: `Completed ${task}` };
+    }
+    await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  const input = page.getByLabel('작업 명령', { exact: true });
+  await agent.getByLabel('권한 승인 방식', { exact: true }).selectOption('auto');
+  const run = async (task: string) => {
+    await input.fill(task);
+    await input.press('Control+Enter');
+    await expect(agent.locator('.coding-agent__submitted-task').filter({ hasText: task })).toHaveClass(/--done/);
+  };
+  await run('FIRST_APP');
+  await run('FOLLOW_UP_THEME');
+  expect(contexts.FOLLOW_UP_THEME).toContain('FIRST_APP');
+  expect(contexts.FOLLOW_UP_THEME).toContain('Completed FIRST_APP');
+  expect(await page.evaluate(() => (window as any).__agentWrittenFiles['app.js'])).toBe('export const theme = "dark";');
+  expect(await page.evaluate(() => (window as any).__agentExecutedCommands)).toHaveLength(2);
+  await agent.getByRole('button', { name: '새 작업 명령 추가', exact: true }).click();
+  await run('SEPARATE_TAB');
+  expect(contexts.SEPARATE_TAB).not.toContain('Previous conversation in this project');
+  await agent.getByRole('button', { name: '새 작업', exact: true }).click();
+  await run('RESET_WORK');
+  expect(contexts.RESET_WORK).not.toContain('Previous conversation in this project');
+  await page.reload();
+  await expect(agent.getByRole('region', { name: '저장된 작업', exact: true })).toContainText('RESET_WORK');
+  await agent.getByRole('button', { name: '이 작업 이어가기', exact: true }).click();
+  await expect(agent.locator('.coding-agent__composer')).toContainText('이 탭·작업 범위의 이전 작업 1개');
+  await agent.getByLabel('권한 승인 방식', { exact: true }).selectOption('auto');
+  await run('RESTORED_FOLLOW_UP');
+  expect(contexts.RESTORED_FOLLOW_UP).toContain('RESET_WORK');
+  expect(contexts.RESTORED_FOLLOW_UP).toContain('Completed RESET_WORK');
 });

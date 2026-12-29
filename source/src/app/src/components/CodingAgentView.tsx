@@ -4,6 +4,7 @@ import type { ModelInfo, AgentStats } from '../api';
 import { captureCloudConfig, CLOUD_SETTINGS_EVENT, CLOUD_PROVIDERS, loadCloudSettings, saveCloudSettings, listCloudModels, type CloudSnapshot } from '../features/cloudAI/cloudAI';
 import { capabilityFromModelInfo } from '../modelCapabilities';
 import { probeAgentModel, runCodingWorkflow, type AgentEvent, type AgentMode } from '../features/agent/codingAgent';
+import { summarizeAgentRun, type AgentConversationTurn } from '../features/agent/conversation';
 import { loadAgentHistory, saveAgentHistory, deleteAgentHistory, type AgentHistory } from '../features/agent/agentHistory';
 import { activeProjectFile, listProjectFiles, PROJECT_FILES_CHANGED, useProject, type Project } from '../features/chatHistory/projectWorkspace';
 import { IMPORT_AGENT_SELECTION, REQUEST_AGENT_SELECTION, parseCodeSelection, replaceCodeSelection, selectionText, type CodeSelection } from '../features/chatHistory/codeSelection';
@@ -50,7 +51,9 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     if (activeTerminal === id) setActiveTerminal(remaining[remaining.length - 1]?.id || '');
     if (!remaining.length) setTerminalOpen(false);
   };
-  const [model, setModel] = useState('Qwen3.5-4B-GGUF');
+  const [model, setModel] = useState(currentModel || 'Qwen3.5-4B-GGUF');
+  const [conversations, setConversations] = useState<Record<string, AgentConversationTurn[]>>({});
+  const conversationKey = (tabId: string, path?: string, target = '') => JSON.stringify([tabId, path, target]);
   const [taskTabs, setTaskTabs] = useState([{ id: 'task-1', title: '작업 1', text: '' }]);
   const [activeTaskTab, setActiveTaskTab] = useState('task-1');
   const taskTabNumber = useRef(1);
@@ -294,7 +297,9 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     const submittedTask = job?.task || '';
     const { model: runModel, project: runProject, targetFile: runTarget, selection: runSelection, mode: runMode, allowCommands: runCommands, cloud: runCloud } = config;
     const scope = runSelection ? `${runSelection.name} ${runSelection.startLine}~${runSelection.endLine}줄` : runTarget || runProject?.path || '';
-    const record: AgentHistory | undefined = job ? { id: job.id, task: submittedTask, model: runModel, scope, mode: runMode, created: Date.now(), updated: Date.now(), status: 'running', events: [] } : undefined;
+    const contextKey = conversationKey(job?.tabId || activeTaskTab, runProject?.path, runTarget);
+    const priorConversation = runSelection ? [] : conversations[contextKey] || [];
+    const record: AgentHistory | undefined = job ? { id: job.id, task: submittedTask, model: runModel, scope, mode: runMode, projectPath: runProject?.path, created: Date.now(), updated: Date.now(), status: 'running', events: [] } : undefined;
     const recordEvent = (event: AgentEvent) => {
       event = { ...event, timestamp: event.timestamp ?? Date.now() };
       append(event);
@@ -335,7 +340,8 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         const detail = await probeAgentModel(runModel, active.signal, updateStats, runCloud);
         if (!active.signal.aborted) setProbe(detail);
       } else {
-        await runCodingWorkflow({ plan: job?.plan, cloud: runCloud, model: runModel, project: runProject, task: submittedTask, targetFile: runTarget || undefined, selection: runSelection, mode: runMode, allowCommands: runCommands, signal: active.signal, onEvent: recordEvent, onStats: updateStats,
+        if (priorConversation.length) recordEvent({ kind: 'status', text: `이전 작업 ${priorConversation.length}개의 맥락을 이어서 실행합니다. 현재 파일은 다시 확인합니다.` });
+        await runCodingWorkflow({ conversation: priorConversation, plan: job?.plan, cloud: runCloud, model: runModel, project: runProject, task: submittedTask, targetFile: runTarget || undefined, selection: runSelection, mode: runMode, allowCommands: runCommands, signal: active.signal, onEvent: recordEvent, onStats: updateStats,
           approveCommand: command => requestApproval('command', command),
           approveChange: description => requestApproval('change', description),
         });
@@ -358,7 +364,10 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         }
       }
     } finally {
-      if (record) { record.updated = Date.now(); persistHistory(record); }
+      if (record) {
+        record.updated = Date.now(); persistHistory(record);
+        if (!runSelection) setConversations(previous => ({ ...previous, [contextKey]: [...(previous[contextKey] || []), summarizeAgentRun(record)].slice(-6) }));
+      }
       approval.current?.resolve(false);
       approval.current = null;
       controller.current = null;
@@ -496,7 +505,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     </div></details>
       <button type="button" className="btn btn--ghost" onClick={() => { setSettingsOpen(true); setModelOpen(true); requestAnimationFrame(() => document.getElementById('coding-agent-model')?.focus()); }}>작업 모델</button>
       <button type="button" className="btn btn--ghost" aria-expanded={historyOpen} aria-controls="coding-agent-history" onClick={() => setHistoryOpen(open => !open)}>히스토리 ({histories.length})</button>
-      <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} onClick={() => { historyStarted.current = true; setSelectedHistory(undefined); setEvents([]); setRunInfo(undefined); setStats(undefined); setElapsed(0); setJobs([]); setTask(''); inputRef.current?.focus(); }}>새 작업</button>
+      <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0} onClick={() => { historyStarted.current = true; setConversations({}); setSelectedHistory(undefined); setEvents([]); setRunInfo(undefined); setStats(undefined); setElapsed(0); setJobs([]); setTask(''); inputRef.current?.focus(); }}>새 작업</button>
       <button type="button" className="btn btn--ghost" aria-expanded={!workPanel.collapsed} aria-controls="coding-agent-work-panel" onClick={() => setWorkPanel(value => ({ ...value, collapsed: !value.collapsed }))}>작업내용 {workPanel.collapsed ? '펼치기' : '접기'}</button>
       <label className="coding-agent__panel-position">작업내용 위치 <select aria-label="작업내용 위치" value={workPanel.position} onChange={event => setWorkPanel(value => ({ ...value, position: event.target.value as 'left' | 'right' | 'bottom' }))}><option value="left">왼쪽</option><option value="right">오른쪽</option><option value="bottom">아래</option></select></label>
     </nav>
@@ -514,6 +523,10 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <p>{taskStatus[selectedHistory.status]} · {selectedHistory.model} · {selectedHistory.scope} · {new Date(selectedHistory.created).toLocaleString()}</p>
       {selectedHistory.stats && <p>Context · {selectedHistory.stats.promptTokens ?? '—'} tok · 출력 {selectedHistory.stats.outputTokens ?? '—'} tok</p>}
       <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setTask(selectedHistory.task); inputRef.current?.focus(); setNotice('저장된 지시를 가져왔습니다. 현재 모델과 작업 범위를 확인한 뒤 실행하세요.'); }}>지시 가져오기</button>
+      <button type="button" className="btn btn--ghost" disabled={busy || waiting.length > 0 || !project || selectedHistory.projectPath !== project.path || Boolean(targetFile || selection)} onClick={() => {
+        setConversations(previous => ({ ...previous, [conversationKey(activeTaskTab, project?.path)]: [summarizeAgentRun(selectedHistory)] }));
+        setSelectedHistory(undefined); setTask(''); setNotice('이전 작업을 연결했습니다. 추가할 기능이나 수정할 내용을 입력하세요.'); inputRef.current?.focus();
+      }}>이 작업 이어가기</button>
       <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setSelectedHistory(undefined)}>현재 작업 보기</button>
     </section>}
     {!native && <p role="alert" className="coding-agent__notice">로컬 파일 수정과 명령 실행은 Lemonade 데스크톱 앱에서 사용할 수 있습니다.</p>}
@@ -547,7 +560,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       </div>
       {shownEvents.length === 0 && <p className="coding-agent__empty">모델 검사, 파일 탐색, 수정, 실행 결과가 여기에 표시됩니다.</p>}
       <ol aria-live="polite" aria-relevant="additions">
-        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details><summary>{(event.timestamp ?? selectedHistory?.created) && <time className="coding-agent__execution-date" dateTime={new Date(event.timestamp ?? selectedHistory!.created).toISOString()}>{event.timestamp ? '' : '작업 시작 · '}{formatExecutionDate(event.timestamp ?? selectedHistory!.created)}</time>}{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><WrappedPre>{event.text}</WrappedPre></details></li>)}
+        {shownEvents.map((event, index) => <li key={index} className={`coding-agent__event coding-agent__event--${event.kind}`}><details open={event.kind === 'message' || event.kind === 'error'}><summary>{(event.timestamp ?? selectedHistory?.created) && <time className="coding-agent__execution-date" dateTime={new Date(event.timestamp ?? selectedHistory!.created).toISOString()}>{event.timestamp ? '' : '작업 시작 · '}{formatExecutionDate(event.timestamp ?? selectedHistory!.created)}</time>}{event.kind === 'error' ? '오류' : event.kind === 'tool' ? '도구' : event.kind === 'change' ? '파일 변경' : event.kind === 'message' ? '에이전트' : '진행'} · {event.name || event.text.split('\n')[0].slice(0, 90)}</summary><WrappedPre>{event.text}</WrappedPre></details></li>)}
       </ol>
     </section>
     {changes.length > 0 && <section className="coding-agent__changes" aria-labelledby="coding-agent-changes-title"><h2 id="coding-agent-changes-title">파일 변경 확인</h2>
@@ -589,8 +602,9 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
         </div>)}
       </div>
       <div id="coding-agent-command-panel" role="tabpanel" aria-labelledby={`coding-task-tab-${activeTaskTab}`} className={`coding-agent__command${busy ? ' coding-agent__command--busy' : ''}`} aria-busy={busy}>
-      <textarea id="coding-agent-task" ref={inputRef} value={task} onChange={event => setTask(event.target.value)} placeholder={busy ? "다음 작업을 입력하고 Ctrl+Enter로 대기열에 추가하세요." : "예: 지정한 파일의 오류를 수정해줘. Ctrl+Enter로 실행합니다."} rows={3} />
+      <textarea id="coding-agent-task" ref={inputRef} value={task} onChange={event => setTask(event.target.value)} placeholder={busy ? "다음 작업을 입력하고 Ctrl+Enter로 대기열에 추가하세요." : "예: 이 폴더에 할 일 앱을 만들어줘. 이어서 기능 추가나 오류 수정을 요청할 수 있습니다."} rows={3} />
       </div>
+      <p role="status" className="coding-agent__notice-text">{selection ? '선택 영역은 현재 원문으로 작업합니다.' : `이 탭·작업 범위의 이전 작업 ${conversations[conversationKey(activeTaskTab, project?.path, targetFile)]?.length || 0}개를 이어갑니다. 새 작업으로 초기화할 수 있습니다.`}</p>
       <div className="coding-agent__metrics" aria-label="작업 실행 통계">
         <span role="status">{busy ? pending ? '작업 승인 대기' : '작업 진행 중' : stats ? '실행 종료' : '실행 대기'} · {elapsed}초</span>
         <span>Context · {stats?.promptTokens == null ? stats ? '미제공' : busy ? '측정 중' : '—' : `${stats.promptTokens.toLocaleString()} tok`}</span>

@@ -11,9 +11,9 @@ const cloudTransport = { async requestCloudCompletion(snapshot, messages, signal
 const tool = (name, args, id = 'call-1') => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const assistant = (calls, content = '') => ({ message: { role: 'assistant', content, ...(calls ? { tool_calls: calls } : {}) }, finishReason: calls ? 'tool_calls' : 'stop' });
 const host = {
-  async invoke(name) { commands.push(name); return { stdout: commandExit ? '' : 'passed', stderr: commandExit ? 'test failed' : '', exitCode: commandExit, timedOut: false }; },
+  async invoke(name) { commands.push(name); const exitCode = Array.isArray(commandExit) ? commandExit.shift() : commandExit; return { stdout: exitCode ? '' : 'passed', stderr: exitCode ? 'test failed' : '', exitCode, timedOut: false }; },
 };
-const api = { async agentCompletion(model, messages, tools, signal, onStats, onAdjustment, requireTool) {
+const api = { async agentReady() {}, async agentCompletion(model, messages, tools, signal, onStats, onAdjustment, requireTool) {
   toolRequests.push({ tools, requireTool });
   requests.push(structuredClone(messages));
   if (requests.length === 1) return assistant([tool('agent_capability_check', { challenge: messages[1].content })]);
@@ -54,12 +54,16 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
 }).outputText, { exports: selectionModule.exports, module: selectionModule, crypto: webcrypto, require: () => selectionApi });
 const budgetModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/features/agent/contextBudget.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: budgetModule.exports, module: budgetModule, TextEncoder });
+const conversationModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/features/agent/conversation.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: conversationModule.exports, module: conversationModule, TextEncoder });
+const { conversationContext, summarizeAgentRun } = conversationModule.exports;
 const moduleObject = { exports: {} };
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
   module: moduleObject, exports: moduleObject.exports, crypto: webcrypto, DOMException,
   window: { __TAURI_INTERNALS__: {}, dispatchEvent() {} }, Event, CustomEvent: class extends Event {},
   require(name) {
     if (name === './contextBudget') return budgetModule.exports;
+    if (name === './conversation') return conversationModule.exports;
     if (name === '../../api') return { api };
     if (name.endsWith('/cloudAI/cloudAI')) return cloudTransport;
     if (name.endsWith('/projectWorkspace')) return project;
@@ -73,7 +77,7 @@ vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.Mo
 });
 const { runCodingAgent, runCodingWorkflow, probeAgentModel } = moduleObject.exports;
 function reset(next) { replies = next; requests = []; files = new Map([['app.js', 'old']]); events = []; approved = false; commands = []; commandExit = 0; cloudRequests = []; toolRequests = []; }
-function options(controller = new AbortController()) { return { model: 'local', project: { id: '1', path: '/selected' }, task: 'change app', signal: controller.signal, onEvent: event => events.push(event), approveCommand: async () => approved }; }
+function options(controller = new AbortController()) { return { model: 'local', project: { id: '1', path: '/selected' }, task: 'change app', signal: controller.signal, onEvent: event => events.push(event), approveCommand: async () => approved, allowCommands: false }; }
 
 (async () => {
   reset([
@@ -82,7 +86,7 @@ function options(controller = new AbortController()) { return { model: 'local', 
     assistant([tool('run_project_command', { command: 'node --check app.js' })]),
     assistant(null, 'saved; command declined'),
   ]);
-  await runCodingAgent(options());
+  await runCodingAgent({ ...options(), allowCommands: true });
   assert.equal(files.get('app.js'), 'new');
   assert.equal(events.find(event => event.kind === 'change').before, 'old');
   assert.equal(events.find(event => event.kind === 'change').after, 'new');
@@ -110,24 +114,69 @@ function options(controller = new AbortController()) { return { model: 'local', 
 
   reset([assistant([tool('run_project_command', { command: 'node --check app.js' })]), assistant(null, 'validated')]);
   approved = true;
-  await runCodingAgent(options());
+  await runCodingAgent({ ...options(), allowCommands: true });
   assert.equal(commands.join(','), 'run_project_command');
 
   reset([
     assistant([tool('run_project_command', { command: 'node test.cjs' })]),
     assistant([tool('read_project_file', { name: 'app.js' })]),
     assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'fixed' })]),
-    assistant(null, 'fixed; not retested'),
+    ...Array.from({ length: 3 }, () => assistant(null, 'fixed; not retested')),
   ]);
   approved = true; commandExit = 1;
-  await runCodingAgent(options());
+  await assert.rejects(runCodingAgent({ ...options(), allowCommands: true }), /검증이 완료되지/);
   assert.match(requests[3].at(-1).content, /test failed/);
   assert.equal(JSON.parse(requests[3].at(-1).content).exitCode, 1);
   assert.equal(files.get('app.js'), 'fixed', 'test failure must reach subsequent repair turns');
 
+  reset([
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'validated edit' })]),
+    assistant(null, 'premature completion'),
+    assistant([tool('run_project_command', { command: 'node --check app.js' })]),
+    assistant(null, 'validated'),
+  ]);
+  approved = true;
+  await runCodingAgent({ ...options(), allowCommands: true });
+  assert.equal(commands.length, 1);
+  assert.ok(requests.some(messages => String(messages.at(-1).content).includes('latest changes have not been validated')), 'saved changes must trigger validation before completion');
+
+  reset([
+    assistant([tool('run_project_command', { command: 'node --check app.js' })]),
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'changed after test' })]),
+    assistant(null, 'old test passed'),
+    assistant([tool('run_project_command', { command: 'node --check app.js' })]),
+    assistant(null, 'retested'),
+  ]);
+  approved = true;
+  await runCodingAgent({ ...options(), allowCommands: true });
+  assert.equal(commands.length, 2, 'a test before the last edit cannot validate the new revision');
+
+  reset([
+    assistant([tool('run_project_command', { command: 'node test.cjs' })]),
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'repair tested' })]),
+    assistant([tool('run_project_command', { command: 'node test.cjs' })]),
+    assistant(null, 'repaired and retested'),
+  ]);
+  approved = true; commandExit = [1, 0];
+  await runCodingAgent({ ...options(), allowCommands: true });
+  assert.equal(commands.length, 2, 'a failed test can complete only after successful validation of repaired code');
+
+  reset([
+    assistant([tool('read_project_file', { name: 'app.js' })]),
+    assistant([tool('edit_project_file', { name: 'app.js', oldText: 'old', newText: 'still broken' })]),
+    assistant([tool('run_project_command', { command: 'node test.cjs' })]),
+    ...Array.from({ length: 3 }, () => assistant(null, 'claimed done despite failure')),
+  ]);
+  approved = true; commandExit = 1;
+  await assert.rejects(runCodingAgent({ ...options(), allowCommands: true }), /검증이 완료되지/);
+  assert.equal(files.get('app.js'), 'still broken', 'failed validation preserves the saved work while rejecting completion');
+
   reset([assistant([tool('run_project_command', { command: 'node test.cjs' })])]);
   const pendingAbort = new AbortController();
-  const pendingOptions = options(pendingAbort);
+  const pendingOptions = { ...options(pendingAbort), allowCommands: true };
   pendingOptions.approveCommand = async () => { pendingAbort.abort(); return true; };
   await assert.rejects(runCodingAgent(pendingOptions), { name: 'AbortError' });
   assert.equal(commands.length, 0, 'stop while approving must not launch a command');
@@ -227,10 +276,11 @@ function options(controller = new AbortController()) { return { model: 'local', 
     assistant([tool('list_project_files', {})]),
     assistant([tool('list_project_files', {})]),
     assistant([tool('create_project_file', { name: 'main.py', content: 'print(42)' })]),
+    assistant([tool('run_project_command', { command: 'python -m py_compile main.py' })]),
     assistant(null, 'source saved'),
   ]);
   approved = true;
-  await runCodingAgent({ ...options(), task: 'PDF 변환 tkinter 앱을 만들어줘' });
+  await runCodingAgent({ ...options(), allowCommands: true, task: 'PDF 변환 tkinter 앱을 만들어줘' });
   assert.equal(files.get('main.py'), 'print(42)');
   assert.equal(toolRequests[6].requireTool, true);
   assert.ok(toolRequests[6].tools.every(tool => /^(?:create_project_file|append_project_file|write_project_files|edit_project_file)$/.test(tool.function.name)), 'stop preparation loop by requiring implementation tools');
@@ -360,6 +410,43 @@ function options(controller = new AbortController()) { return { model: 'local', 
   reset([new Error('planning failed')]);
   await assert.rejects(runCodingWorkflow({ ...options(), mode: 'edit', plan: { model: 'planner', cloud: null } }), /planning failed/);
   assert.equal(files.get('app.js'), 'old');
+
+  const history = {
+    task: 'previous app request', status: 'done',
+    events: [
+      { kind: 'change', name: 'app.js', before: 'SOURCE_BEFORE_SECRET', after: 'SOURCE_AFTER_SECRET', text: 'saved' },
+      { kind: 'tool', text: 'TOOL_OUTPUT_SECRET' },
+      { kind: 'message', text: 'Login form implemented' },
+    ],
+  };
+  const summary = summarizeAgentRun(history);
+  const prior = conversationContext([summary]);
+  assert.match(prior, /previous app request/);
+  assert.match(prior, /Login form implemented/);
+  assert.match(prior, /app\.js/);
+  assert.doesNotMatch(prior, /SOURCE_BEFORE_SECRET|SOURCE_AFTER_SECRET|TOOL_OUTPUT_SECRET/, 'history summaries exclude raw file contents and command output');
+  assert.equal(conversationContext([]), '');
+  const largeSummary = summarizeAgentRun({ task: 't'.repeat(10000), status: 'done', events: Array.from({ length: 100 }, (_, index) => ({ kind: 'message', text: String(index) + 'x'.repeat(10000) })) });
+  assert.equal(largeSummary.task.length, 1600);
+  assert.ok(largeSummary.outcome.length <= 1800);
+  const many = Array.from({ length: 20 }, (_, index) => ({ task: 'turn-' + index, status: 'done', outcome: '', files: [] }));
+  const bounded = conversationContext(many);
+  assert.doesNotMatch(bounded, /turn-13/);
+  assert.match(bounded, /turn-14/);
+  assert.match(bounded, /turn-19/);
+  assert.ok(conversationContext(Array.from({ length: 20 }, () => largeSummary)).length <= 6400, 'prior context stays within its fixed budget plus instruction prefix');
+
+  const koreanTurn = { task: '최신 요청 '.repeat(1000), outcome: '완료 결과 '.repeat(1000), status: 'done', files: Array.from({ length: 30 }, () => '경로'.repeat(100)) };
+  const localContext = conversationContext([koreanTurn], 2400);
+  assert.match(localContext, /최신 요청/, 'an oversized latest turn is reduced rather than silently discarded');
+  const localPayload = localContext.slice(localContext.indexOf('\n[') + 1);
+  assert.ok(new TextEncoder().encode(localPayload).length <= 2402, 'local context bounds UTF-8 bytes rather than character count');
+
+  reset([assistant(null, 'read-only follow-up')]);
+  await runCodingAgent({ ...options(), mode: 'plan', task: 'add dark theme next', conversation: [summary] });
+  assert.match(requests[2][0].content, /Login form implemented/, 'follow-up requests receive prior project context');
+  assert.match(requests[2][1].content, /add dark theme next/);
+  assert.doesNotMatch(requests[0][0].content, /Login form implemented/, 'capability probes remain independent of project history');
 
   reset([]);
   const abort = new AbortController(); abort.abort();

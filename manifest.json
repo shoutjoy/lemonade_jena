@@ -9,6 +9,11 @@
     "edit"
   ],
   "appFeatures": [
+    "agent-project-conversation",
+    "agent-history-continuation",
+    "agent-post-edit-validation",
+    "agent-connection-preflight",
+    "agent-expanded-replies",
     "agent-chunked-file-creation",
     "agent-truncated-output-recovery",
     "agent-readback-verification",
@@ -154,7 +159,7 @@
   "files": [
     {
       "path": "app\\lemonade-app.exe",
-      "sha256": "8D87526C00DB55FF56EC8B8BCD8D0A337134CBEAF7F4C502654D8604EA2ABC05"
+      "sha256": "58C135BE35E47A91EA2FD734DA249B1692FDC0691F4BB31062C9FF740F3097F3"
     },
     {
       "path": "bin\\lemonade-app.cmd",
@@ -514,7 +519,7 @@
     },
     {
       "path": "bridge\\LemonadeBridge.exe",
-      "sha256": "D1F6A8A2AAAA2DECC61041F9145E625097EA4C6AA1004126040AA4EE829236A0"
+      "sha256": "CAF9DF4FB4012073EF0E69162B7B150ACAA72ABDCDD711F3F2B53597F894C009"
     },
     {
       "path": "bridge\\native-host.json",

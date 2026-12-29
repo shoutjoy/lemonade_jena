@@ -2,7 +2,7 @@ import type { AgentStats } from '../../api';
 import type { AgentEvent, AgentMode } from './codingAgent';
 
 export type AgentHistory = {
-  id: string; task: string; model: string; scope: string; mode: AgentMode;
+  id: string; task: string; model: string; scope: string; mode: AgentMode; projectPath?: string;
   created: number; updated: number; status: 'running' | 'done' | 'stopped' | 'error';
   events: AgentEvent[]; stats?: AgentStats;
 };
@@ -36,7 +36,7 @@ function mutate(action: (store: IDBObjectStore) => void): Promise<void> {
 export function saveAgentHistory(record: AgentHistory): Promise<void> {
   // Editor handles expire across restarts; historical changes must stay read-only.
   const snapshot: AgentHistory = {
-    id: record.id, task: record.task, model: record.model, scope: record.scope, mode: record.mode,
+    id: record.id, task: record.task, model: record.model, scope: record.scope, mode: record.mode, projectPath: record.projectPath,
     created: record.created, updated: record.updated, status: record.status, stats: record.stats && { ...record.stats },
     events: record.events.map(({ kind, text, name, before, after, timestamp }) => ({ kind, text, name, before, after, timestamp })),
   };

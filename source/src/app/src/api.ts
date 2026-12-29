@@ -1578,8 +1578,8 @@ class LemonadeAPI {
       results, truncated: payload.truncated };
   }
 
-  async health(): Promise<HealthData> {
-    const data = normalizeHealth(await this._json<unknown>('/api/v1/health'));
+  async health(signal?: AbortSignal): Promise<HealthData> {
+    const data = normalizeHealth(await this._json<unknown>('/api/v1/health', { signal }));
     const signature = JSON.stringify(data);
     if (!this._healthData || signature !== this._healthDataSignature) {
       this._healthData = data;
@@ -3086,6 +3086,17 @@ class LemonadeAPI {
     } finally {
       deadline.dispose();
     }
+  }
+
+  async agentReady(signal: AbortSignal): Promise<void> {
+    const deadline = chatRequestDeadline(signal, 10);
+    try { await this.health(deadline.signal); }
+    catch (error) {
+      if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+      throw new Error(deadline.timedOut()
+        ? '로컬 서버가 10초 안에 응답하지 않았습니다. 서버 상태를 확인하거나 재시작한 뒤 다시 실행하세요.'
+        : `로컬 서버 연결 실패: ${String(error)}`);
+    } finally { deadline.dispose(); }
   }
 
   private _agentPromptRatios = new Map<string, number>();
