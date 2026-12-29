@@ -151,6 +151,7 @@ function normalizeLoadedModel(model: unknown): LoadedModel | null {
     recipe_options: isObject(model.recipe_options) ? model.recipe_options : undefined,
     launch_command: launchCommand.length > 0 ? launchCommand : undefined,
     pinned: typeof model.pinned === 'boolean' ? model.pinned : undefined,
+    is_busy: typeof model.is_busy === 'boolean' ? model.is_busy : undefined,
   };
 }
 
@@ -254,6 +255,7 @@ export interface LoadedModel {
   recipe_options?: Record<string, unknown>;
   launch_command?: string[];
   pinned?: boolean;
+  is_busy?: boolean;
 }
 
 /** Response shape of GET/POST/DELETE /api/v1/models/{id}/options. */
@@ -3088,7 +3090,7 @@ class LemonadeAPI {
     }
   }
 
-  async agentReady(signal: AbortSignal): Promise<void> {
+  async agentReady(signal: AbortSignal, model?: string, onStatus?: (text: string) => void): Promise<void> {
     const deadline = chatRequestDeadline(signal, 10);
     try { await this.health(deadline.signal); }
     catch (error) {
@@ -3097,6 +3099,28 @@ class LemonadeAPI {
         ? '로컬 서버가 10초 안에 응답하지 않았습니다. 서버 상태를 확인하거나 재시작한 뒤 다시 실행하세요.'
         : `로컬 서버 연결 실패: ${String(error)}`);
     } finally { deadline.dispose(); }
+    if (!model) return;
+    if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+    const runtime = this.loadedModels.find(candidate => candidate.model_name.toLowerCase() === model.trim().toLowerCase());
+    const configured = runtime ? await this.loadedModelContextSize(runtime) : null;
+    const available = runtime ? effectiveSlotContextSize(configured, runtime.recipe, runtime.launch_command) : null;
+    if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+    if (available && available >= 8192) return;
+    if (runtime && !['llamacpp', 'flm'].includes(runtime.recipe || '')) return;
+    if (runtime?.is_busy) throw new Error('선택한 모델이 다른 작업을 실행 중입니다. 작업이 끝난 뒤 코딩 Agent를 다시 실행하세요.');
+    const context = available && configured ? Math.ceil(8192 * configured / available) : 8192;
+    onStatus?.(`코딩 작업 공간 준비 · 모델 컨텍스트를 ${context.toLocaleString()}토큰으로 로드합니다. 저장된 설정은 변경하지 않습니다.`);
+    if (runtime) await this.reloadModel(model, { ctx_size: context });
+    else await this.loadModel(model, { ctx_size: context });
+    if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+    const ready = chatRequestDeadline(signal, 10);
+    try { await this.health(ready.signal); } finally { ready.dispose(); }
+    const prepared = this.loadedModels.find(candidate => candidate.model_name.toLowerCase() === model.trim().toLowerCase());
+    const preparedContext = prepared ? await this.loadedModelContextSize(prepared) : null;
+    if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
+    if (!prepared || (effectiveSlotContextSize(preparedContext, prepared.recipe, prepared.launch_command) || 0) < 8192) {
+      throw new Error('모델의 코딩 작업 컨텍스트를 8,192토큰 이상으로 확보하지 못했습니다. Models의 컨텍스트 설정과 백엔드 상태를 확인하세요.');
+    }
   }
 
   private _agentPromptRatios = new Map<string, number>();
@@ -3117,7 +3141,7 @@ class LemonadeAPI {
       if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
       let fitted: ReturnType<typeof fitAgentContext>;
       for (;;) {
-        try { fitted = fitAgentContext(messages, tools, context, output, ratio); break; }
+        try { fitted = fitAgentContext(messages, tools, context, output, ratio, true); break; }
         catch (error) {
           if (output <= 512) throw error;
           output = Math.max(512, Math.floor(output / 2));
@@ -3132,13 +3156,16 @@ class LemonadeAPI {
       if (fitted.removed) onAdjustment?.(`응답 공간 ${output.toLocaleString()}토큰 확보 · 오래된 도구 기록 ${fitted.removed}개 축약`);
       const started = performance.now();
       let data: Record<string, any>;
+      const deadline = chatRequestDeadline(signal, 300);
+      const waiting = setInterval(() => onAdjustment?.(`모델 응답 대기 · ${Math.floor((performance.now() - started) / 1000)}초 · 완성된 도구 응답을 받은 뒤 파일을 저장합니다.`), 10000);
       try {
         data = await this._json<Record<string, any>>('/api/v1/chat/completions', {
-          method: 'POST', includeSessionHeaders: true, signal,
+          method: 'POST', includeSessionHeaders: true, signal: deadline.signal,
           body: { model, messages: fitted.messages, tools, tool_choice: requireTool ? 'required' : 'auto', stream: false, temperature: 0.2,
             max_tokens: output, enable_thinking: false, think: false, chat_template_kwargs: { enable_thinking: false } },
         });
       } catch (error) {
+        if (deadline.timedOut() && !signal.aborted) throw new Error('모델 응답이 5분을 초과하여 중단했습니다. 저장된 파일은 유지됩니다. 요청을 작은 기능으로 나누거나 더 빠른 모델을 선택하세요.');
         if (!signal.aborted && attempt < 2 && /context.{0,40}(exceed|full|too (?:long|large))|exceed.{0,40}context|prompt.{0,30}too long|maximum context length/i.test(String(error))) {
           ratio *= 1.5;
           this._agentPromptRatios.set(model, ratio);
@@ -3146,7 +3173,7 @@ class LemonadeAPI {
           continue;
         }
         throw error;
-      }
+      } finally { clearInterval(waiting); deadline.dispose(); }
       if (signal.aborted) throw new DOMException('작업을 중지했습니다.', 'AbortError');
       if (data.error) throw new Error(data.error?.message || 'Agent completion failed');
       const choice = data.choices?.[0];

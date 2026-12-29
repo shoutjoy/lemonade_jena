@@ -448,6 +448,26 @@ function options(controller = new AbortController()) { return { model: 'local', 
   assert.match(requests[2][1].content, /add dark theme next/);
   assert.doesNotMatch(requests[0][0].content, /Login form implemented/, 'capability probes remain independent of project history');
 
+  reset([
+    assistant([tool('create_project_file', { name: 'main.py', content: 'print(42)' })]),
+    assistant(null, 'saved source'),
+  ]);
+  files.clear();
+  await runCodingAgent({ ...options(), task: 'Create a Python app' });
+  const bootstrap = toolRequests[2];
+  assert.equal(bootstrap.requireTool, true, 'empty app projects start with a real implementation tool');
+  assert.ok(bootstrap.tools.every(tool => ['create_project_file', 'append_project_file', 'read_project_file', 'edit_project_file'].includes(tool.function.name)), 'skip redundant listing and environment preparation before the first source');
+  assert.equal(files.get('main.py'), 'print(42)');
+  assert.ok(toolRequests.at(-1).tools.some(tool => tool.function.name === 'list_project_files'), 'normal project tools return after the first source is saved');
+
+  for (const mode of ['plan', 'review']) {
+    reset([assistant(null, 'Read-only proposal for a new application')]);
+    files.clear();
+    await runCodingAgent({ ...options(), mode, task: 'Create a Python app' });
+    assert.equal(toolRequests[2].requireTool, false, 'empty read-only projects must allow a plan without inventing file operations');
+    assert.equal(files.size, 0);
+  }
+
   reset([]);
   const abort = new AbortController(); abort.abort();
   await assert.rejects(runCodingAgent(options(abort)), { name: 'AbortError' });

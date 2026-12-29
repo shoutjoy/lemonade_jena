@@ -4,7 +4,7 @@ export function agentPromptTokens(messages: ChatMessage[], tools: Record<string,
   return Math.ceil(new TextEncoder().encode(JSON.stringify({ messages, tools })).length / 3) + messages.length * 12 + 128;
 }
 
-export function fitAgentContext(messages: ChatMessage[], tools: Record<string, unknown>[], context: number, output: number, ratio = 1): { messages: ChatMessage[]; removed: number } {
+export function fitAgentContext(messages: ChatMessage[], tools: Record<string, unknown>[], context: number, output: number, ratio = 1, preserveLatestRead = false): { messages: ChatMessage[]; removed: number } {
   const fitted = messages.slice();
   let removed = 0;
   const records: string[] = [];
@@ -15,6 +15,11 @@ export function fitAgentContext(messages: ChatMessage[], tools: Record<string, u
     let end = start + 1;
     while (end < fitted.length && fitted[end].role === 'tool') end++;
     if (end === fitted.length) {
+      if (preserveLatestRead && fitted[start].tool_calls?.some(call => call.function.name === 'read_project_file')) {
+        const error = new Error('최신 파일 내용을 온전히 전달할 공간이 부족합니다. 파일을 나누거나 모델 컨텍스트를 늘리세요. 잘린 파일 내용을 반복해서 읽지는 않습니다.');
+        error.name = 'AgentLatestReadContextError';
+        throw error;
+      }
       const largest = fitted.filter(message => message.role === 'tool' && typeof message.content === 'string' && message.content.length > 512)
         .sort((a, b) => String(b.content).length - String(a.content).length)[0];
       if (!largest) {

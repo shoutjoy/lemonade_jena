@@ -128,7 +128,7 @@ test('Agent, Plan and code analysis select providers and their models', async ({
 async function mockModel(page: Page) {
   await page.route(/\/api\/v1\/health(?:\?.*)?$/, route => route.fulfill({ json: {
     status: 'ok', version: 'test', model_loaded: model,
-    all_models_loaded: [{ model_name: model, type: 'llm', recipe: 'llamacpp', device: 'cpu' }],
+    all_models_loaded: [{ model_name: model, type: 'llm', recipe: 'llamacpp', device: 'cpu', recipe_options: { ctx_size: 8192 } }],
   } }));
   await page.route(/\/api\/v1\/models(?:\?.*)?$/, route => route.fulfill({ json: { data: [
     { id: model, labels: ['chat', 'tool-calling'], downloaded: true, recipe: 'llamacpp' },
@@ -1352,4 +1352,41 @@ test('Agent continues project conversation in one tab, isolates new work, and re
   await run('RESTORED_FOLLOW_UP');
   expect(contexts.RESTORED_FOLLOW_UP).toContain('RESET_WORK');
   expect(contexts.RESTORED_FOLLOW_UP).toContain('Completed RESET_WORK');
+});
+
+test('Agent opens collapsed work results on submit and keeps pending progress visible in the composer', async ({ page }) => {
+  await nativeProject(page);
+  await mockModel(page);
+  await page.addInitScript(() => localStorage.setItem('jena_agent_work_panel', JSON.stringify({ position: 'right', collapsed: true })));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/v1\/chat\/completions$/, async route => {
+    const body = route.request().postDataJSON();
+    const results = body.messages.filter((item: any) => item.role === 'tool');
+    const probe = body.tools.some((item: any) => item.function.name === 'agent_capability_check');
+    const call = (name: string, args: unknown) => ({ id: 'progress-call', type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    if (!probe && !results.length) await gate;
+    const message = probe ? results.length ? { role: 'assistant', content: JSON.parse(results[0].content).receipt }
+      : { role: 'assistant', tool_calls: [call('agent_capability_check', { challenge: body.messages[1].content })] }
+      : results.length ? { role: 'assistant', content: 'source saved' }
+        : { role: 'assistant', tool_calls: [call('create_project_file', { name: 'main.py', content: 'print(42)' })] };
+    await route.fulfill({ json: { choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+  });
+  await page.goto('/#/agent');
+  const agent = page.locator('.coding-agent');
+  const panel = page.locator('#coding-agent-work-panel');
+  await expect(panel).toBeHidden();
+  await agent.getByRole('checkbox', { name: /승인 후 명령 실행/ }).uncheck();
+  try {
+    await page.getByLabel('작업 명령', { exact: true }).fill('Create a small Python app');
+    await page.getByLabel('작업 명령', { exact: true }).press('Control+Enter');
+    await expect(panel).toBeVisible();
+    const progress = agent.locator('.coding-agent__composer [role="status"]').filter({ hasText: '작업 단계 1/48' });
+    await expect(progress).toBeVisible();
+    await agent.getByRole('button', { name: '작업내용 접기', exact: true }).click();
+    await expect(panel).toBeHidden();
+    await expect(progress).toBeVisible();
+  } finally { release(); }
+  await expect(agent.locator('.coding-agent__submitted-task--done')).toHaveCount(1);
+  expect(await page.evaluate(() => (window as any).__agentWrittenFiles['main.py'])).toBe('print(42)');
 });

@@ -42,7 +42,7 @@ function load(relative, dependencies = {}, extra = {}) {
   const module = { exports: {} };
   const source = fs.readFileSync(path.join(app, relative), 'utf8');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    module, exports: module.exports, TextEncoder, DOMException, performance, crypto: webcrypto,
+    module, exports: module.exports, TextEncoder, DOMException, AbortController, performance, crypto: webcrypto,
     window: { __TAURI_INTERNALS__: {}, dispatchEvent() {} }, Event, CustomEvent: class extends Event {},
     require(name) { assert.ok(name in dependencies, 'Unexpected dependency: ' + name); return dependencies[name]; }, ...extra,
   });
@@ -56,16 +56,20 @@ async function json(endpoint, options = {}) {
 const budget = load('src/features/agent/contextBudget.ts');
 const conversation = load('src/features/agent/conversation.ts');
 const fileTools = load('src/tools/fileTools.ts', { '../features/chatHistory/generatedFiles': generated, '../features/chatHistory/projectWorkspace': files });
+const settings = load('src/generationSettings.ts', { './storage': { storageKey: name => name } }, { setTimeout, clearTimeout });
 const apiSource = fs.readFileSync(path.join(app, 'src/api.ts'), 'utf8');
 const apiModule = { exports: {} };
-vm.runInNewContext(ts.transpileModule('export class Client {' + apiSource.slice(apiSource.indexOf('  private _agentPromptRatios'), apiSource.indexOf('  async chatCompletionOnce(')) + '}', { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-  module: apiModule, exports: apiModule.exports, DOMException, performance, ...budget, effectiveSlotContextSize: value => value,
+vm.runInNewContext(ts.transpileModule('export class Client {' + apiSource.slice(apiSource.indexOf('  async agentReady('), apiSource.indexOf('  async chatCompletionOnce(')) + '}', { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+  module: apiModule, exports: apiModule.exports, DOMException, performance, ...budget, effectiveSlotContextSize: value => value, setInterval, clearInterval, chatRequestDeadline: settings.chatRequestDeadline,
 });
 const api = new apiModule.exports.Client();
 api._json = json;
-api.loadedModels = [{ model_name: model }];
-api.loadedModelContextSize = async () => 8192;
-api.agentReady = async signal => json('/api/v1/health', { signal });
+let latestHealth = {};
+Object.defineProperty(api, 'loadedModels', { get: () => latestHealth.all_models_loaded || [] });
+api.health = async signal => latestHealth = await json('/api/v1/health', { signal });
+api.loadedModelContextSize = async runtime => runtime.recipe_options?.ctx_size || 4096;
+api.loadModel = async (name, options) => json('/api/v1/load', { method: 'POST', body: { model_name: name, ...options, save_options: false } });
+api.reloadModel = async (name, options) => { await json('/api/v1/unload', { method: 'POST', body: { model_name: name } }); return api.loadModel(name, options); };
 const host = { async invoke(name, args) {
   assert.equal(name, 'run_project_command');
   assert.equal(args.command.trim(), 'node --check app.js');

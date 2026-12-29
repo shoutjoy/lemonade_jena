@@ -313,6 +313,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
     onBusyChange(true);
     if (!checkOnly) {
       historyStarted.current = true;
+      setWorkPanel(value => ({ ...value, collapsed: false }));
       setSelectedHistory(undefined);
       recordEvent({ kind: 'status', name: '작업 명령', text: submittedTask });
       setRunInfo({ model: runModel, task: submittedTask, scope, created: record!.created });
@@ -605,6 +606,7 @@ export default function CodingAgentView({ isVisible, currentModel, serverModels,
       <textarea id="coding-agent-task" ref={inputRef} value={task} onChange={event => setTask(event.target.value)} placeholder={busy ? "다음 작업을 입력하고 Ctrl+Enter로 대기열에 추가하세요." : "예: 이 폴더에 할 일 앱을 만들어줘. 이어서 기능 추가나 오류 수정을 요청할 수 있습니다."} rows={3} />
       </div>
       <p role="status" className="coding-agent__notice-text">{selection ? '선택 영역은 현재 원문으로 작업합니다.' : `이 탭·작업 범위의 이전 작업 ${conversations[conversationKey(activeTaskTab, project?.path, targetFile)]?.length || 0}개를 이어갑니다. 새 작업으로 초기화할 수 있습니다.`}</p>
+      {busy && <p role="status" className="coding-agent__notice-text" aria-live="polite">{pending ? '사용자 승인 대기 중 · 아래 승인 카드를 확인하세요.' : events.at(-1)?.text.split('\n')[0] || '작업 준비 중…'}</p>}
       <div className="coding-agent__metrics" aria-label="작업 실행 통계">
         <span role="status">{busy ? pending ? '작업 승인 대기' : '작업 진행 중' : stats ? '실행 종료' : '실행 대기'} · {elapsed}초</span>
         <span>Context · {stats?.promptTokens == null ? stats ? '미제공' : busy ? '측정 중' : '—' : `${stats.promptTokens.toLocaleString()} tok`}</span>
